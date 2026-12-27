@@ -1,0 +1,488 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Multi-salon white-label loyalty SaaS (hair salons, barbers,
+// beauty & spa institutes). Authority for Super Admin comes ONLY
+// from Firebase Auth custom claim: `request.auth.token.role == 'super_admin'`.
+//
+// Note on timestamps: `timestamp` is strongly preferred for date fields.
+// `createdAt` / `lastVisitAt` / `updatedAt` accept either a Firestore
+// `timestamp` or a bounded ISO-8601 string to stay compatible with the
+// Flutter model's `toIso8601String()` serialization.
+//
+// Note on `managerPin`: The local prototype stores a PIN on device,
+// but it is intentionally excluded from Firestore rules so plaintext
+// credentials are never synced to the cloud.
+//
+// Collection: salons
+// Document ID: {salonId}
+// Fields:
+//   - id: string (optional, 1..128, must match salonId if present)
+//   - name: string (required, 1..120) - Super Admin controlled
+//   - city: string (required, 1..80) - Super Admin controlled
+//   - sector: string (required, enum: coiffure|barbier|beaute|soins|onglerie|mixte) - Super Admin controlled
+//   - brandColorValue: int (required, 0..4294967295) - Super Admin controlled
+//   - logoKey: string (required, 1..50) - Super Admin controlled
+//   - isActive: bool (required) - Super Admin controlled
+//   - managerUid: string (required, 1..128) - Super Admin controlled
+//   - adminNote: string (optional, 0..1000) - Super Admin controlled
+//   - rules: map (required, strict keys: mode, pointsPerVisit, pointsRewardThreshold,
+//            visitsForFreeService, referralBonusReferrer, referralBonusNewClient,
+//            familySharedPoints) - Manager (when active) or Super Admin
+//   - services: list or map (required, max 100 entries) - Manager (when active) or Super Admin
+//   - nextMemberNumber: int (required, 1..100000000, monotonic for managers) - Manager (when active) or Super Admin
+//   - createdAt: timestamp or ISO-8601 string (optional)
+//   - updatedAt: timestamp or ISO-8601 string (optional)
+//
+// Document: salons/{salonId}/public/branding
+// Publicly readable non-PII branding snapshot for web_qr/index.html.
+// Writable ONLY by Super Admin.
+// Fields:
+//   - name: string (required, 1..120)
+//   - city: string (optional, 1..80)
+//   - sector: string (required, enum)
+//   - brandColorValue: int (required, 0..4294967295)
+//   - logoKey: string (optional, 1..50)
+//   - isActive: bool (required)
+//   - rules: map (required, valid LoyaltyRules map)
+//   - updatedAt: timestamp or ISO-8601 string (optional)
+//
+// Collection: salons/{salonId}/clients
+// Document ID: {clientId}
+// Fields:
+//   - id: string (optional, 1..128, must match clientId, immutable)
+//   - memberCode: string (required, 1..40, immutable)
+//   - name: string (required, 1..120)
+//   - nickname: string (optional, 0..80)
+//   - phoneLast4: string (optional, 0..10)
+//   - phoneFull: string (optional, 0..30)
+//   - note: string (optional, 0..500)
+//   - referredByClientId: string or null (optional, 0..128)
+//   - totalVisits: int (required, 0..1000000)
+//   - cycleVisits: int (required, 0..1000000)
+//   - pointsBalance: int (required, 0..10000000)
+//   - lifetimePoints: int (optional, 0..100000000)
+//   - freeRewardsReady: int (required, 0..10000)
+//   - familyMembers: list (optional, max 30 entries)
+//   - createdAt: timestamp or ISO-8601 string (optional, immutable)
+//   - lastVisitAt: timestamp or ISO-8601 string (optional)
+//
+// Collection: salons/{salonId}/sales
+// Document ID: {saleId}
+// Immutable once created; only Super Admin may delete.
+// Fields:
+//   - id: string (optional, 1..128, must match saleId)
+//   - clientId: string or null (optional, 0..128)
+//   - clientLabel: string (required, 1..150)
+//   - familyMemberName: string or null (optional, 0..120)
+//   - serviceName: string (required, 1..150)
+//   - amountFcfa: int (required, 0..100000000; 0 allowed for rewarded services)
+//   - pointsEarned: int (required, 0..1000000)
+//   - paymentMethod: string (required, enum: especes|mobileMoney|carte)
+//   - createdAt: timestamp or ISO-8601 string (required)
+//   - isRewardUsed: bool (optional)
+//
+// Collection: salons/{salonId}/expenses
+// Document ID: {expenseId}
+// Immutable once created; deletable by Super Admin or active manager.
+// Fields:
+//   - id: string (optional, 1..128, must match expenseId)
+//   - title: string (required, 1..150)
+//   - category: string (required, 1..80)
+//   - amountFcfa: int (required, 1..100000000)
+//   - createdAt: timestamp or ISO-8601 string (required)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isAuthenticated() && request.auth.token.role == 'super_admin';
+    }
+
+    // Checks manager ownership directly against the current salon document.
+    function isDocManager() {
+      return isAuthenticated() && request.auth.uid == resource.data.managerUid;
+    }
+
+    // Checks active manager ownership directly against the current salon document.
+    function isDocActiveManager() {
+      return isDocManager() && resource.data.isActive == true;
+    }
+
+    // Checks active manager ownership for subcollection operations.
+    // Explicitly verifies parent salon exists to block orphaned subcollection access.
+    function isActiveManager(salonId) {
+      let salonPath = /databases/$(database)/documents/salons/$(salonId);
+      return isAuthenticated() &&
+             exists(salonPath) &&
+             get(salonPath).data.managerUid == request.auth.uid &&
+             get(salonPath).data.isActive == true;
+    }
+
+    function canAccessSalonSubcollection(salonId) {
+      return isSuperAdmin() || isActiveManager(salonId);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidNonNegInt(value, maxVal) {
+      return value is int && value >= 0 && value <= maxVal;
+    }
+
+    function isValidPositiveInt(value, maxVal) {
+      return value is int && value > 0 && value <= maxVal;
+    }
+
+    function isValidOptionalNonNegInt(data, field, maxVal) {
+      return !(field in data) || isValidNonNegInt(data[field], maxVal);
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() <= 40 &&
+             dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    function isValidTimestampOrDateString(value) {
+      return value is timestamp || isValidDateString(value);
+    }
+
+    function isValidOptionalTimestampOrDateString(data, field) {
+      return !(field in data) || isValidTimestampOrDateString(data[field]);
+    }
+
+    function isValidSector(sector) {
+      return sector in ['coiffure', 'barbier', 'beaute', 'soins', 'onglerie', 'mixte'];
+    }
+
+    function isValidPaymentMethod(method) {
+      return method in ['especes', 'mobileMoney', 'carte'];
+    }
+
+    function isValidIdField(data, docId) {
+      return !('id' in data) || (data.id is string && data.id == docId);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidLoyaltyRules(rules) {
+      let ruleKeys = [
+        'mode',
+        'pointsPerVisit',
+        'pointsRewardThreshold',
+        'visitsForFreeService',
+        'referralBonusReferrer',
+        'referralBonusNewClient',
+        'familySharedPoints'
+      ];
+      return rules is map &&
+             hasRequiredFields(rules, ruleKeys) &&
+             hasOnlyAllowedFields(rules, ruleKeys) &&
+             rules.mode in ['both', 'pointsOnly', 'visitsOnly'] &&
+             isValidPositiveInt(rules.pointsPerVisit, 10000) &&
+             isValidPositiveInt(rules.pointsRewardThreshold, 1000000) &&
+             isValidPositiveInt(rules.visitsForFreeService, 1000) &&
+             isValidNonNegInt(rules.referralBonusReferrer, 100000) &&
+             isValidNonNegInt(rules.referralBonusNewClient, 100000) &&
+             rules.familySharedPoints is bool;
+    }
+
+    function isValidServicesCollection(services) {
+      return (services is list && services.size() <= 100) ||
+             (services is map && services.size() <= 100);
+    }
+
+    function isValidSalon(data, salonId) {
+      let required = [
+        'name',
+        'city',
+        'sector',
+        'brandColorValue',
+        'logoKey',
+        'isActive',
+        'managerUid',
+        'rules',
+        'services',
+        'nextMemberNumber'
+      ];
+      let allowed = [
+        'id',
+        'name',
+        'city',
+        'sector',
+        'brandColorValue',
+        'logoKey',
+        'isActive',
+        'managerUid',
+        'adminNote',
+        'rules',
+        'services',
+        'nextMemberNumber',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, required) &&
+             hasOnlyAllowedFields(data, allowed) &&
+             isValidIdField(data, salonId) &&
+             isValidString(data.name, 1, 120) &&
+             isValidString(data.city, 1, 80) &&
+             isValidSector(data.sector) &&
+             isValidNonNegInt(data.brandColorValue, 4294967295) &&
+             isValidString(data.logoKey, 1, 50) &&
+             data.isActive is bool &&
+             isValidString(data.managerUid, 1, 128) &&
+             isValidOptionalString(data, 'adminNote', 0, 1000) &&
+             isValidLoyaltyRules(data.rules) &&
+             isValidServicesCollection(data.services) &&
+             isValidPositiveInt(data.nextMemberNumber, 100000000) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt') &&
+             isValidOptionalTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidManagerSalonUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['rules', 'services', 'nextMemberNumber']) &&
+             request.resource.data.nextMemberNumber >= resource.data.nextMemberNumber;
+    }
+
+    function isValidPublicBranding(data) {
+      let required = [
+        'name',
+        'sector',
+        'brandColorValue',
+        'isActive',
+        'rules'
+      ];
+      let allowed = [
+        'name',
+        'city',
+        'sector',
+        'brandColorValue',
+        'logoKey',
+        'isActive',
+        'rules',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, required) &&
+             hasOnlyAllowedFields(data, allowed) &&
+             isValidString(data.name, 1, 120) &&
+             isValidOptionalString(data, 'city', 1, 80) &&
+             isValidSector(data.sector) &&
+             isValidNonNegInt(data.brandColorValue, 4294967295) &&
+             isValidOptionalString(data, 'logoKey', 1, 50) &&
+             data.isActive is bool &&
+             isValidLoyaltyRules(data.rules) &&
+             isValidOptionalTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidClient(data, clientId) {
+      let required = [
+        'name',
+        'memberCode',
+        'pointsBalance',
+        'totalVisits',
+        'cycleVisits',
+        'freeRewardsReady'
+      ];
+      let allowed = [
+        'id',
+        'memberCode',
+        'name',
+        'nickname',
+        'phoneLast4',
+        'phoneFull',
+        'note',
+        'referredByClientId',
+        'totalVisits',
+        'cycleVisits',
+        'pointsBalance',
+        'lifetimePoints',
+        'freeRewardsReady',
+        'familyMembers',
+        'createdAt',
+        'lastVisitAt'
+      ];
+      return hasRequiredFields(data, required) &&
+             hasOnlyAllowedFields(data, allowed) &&
+             isValidIdField(data, clientId) &&
+             isValidString(data.name, 1, 120) &&
+             isValidString(data.memberCode, 1, 40) &&
+             isValidOptionalString(data, 'nickname', 0, 80) &&
+             isValidOptionalString(data, 'phoneLast4', 0, 10) &&
+             isValidOptionalString(data, 'phoneFull', 0, 30) &&
+             isValidOptionalString(data, 'note', 0, 500) &&
+             isValidOptionalNullableString(data, 'referredByClientId', 0, 128) &&
+             isValidNonNegInt(data.totalVisits, 1000000) &&
+             isValidNonNegInt(data.cycleVisits, 1000000) &&
+             isValidNonNegInt(data.pointsBalance, 10000000) &&
+             isValidOptionalNonNegInt(data, 'lifetimePoints', 100000000) &&
+             isValidNonNegInt(data.freeRewardsReady, 10000) &&
+             (!('familyMembers' in data) ||
+              (data.familyMembers is list && data.familyMembers.size() <= 30)) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt') &&
+             isValidOptionalTimestampOrDateString(data, 'lastVisitAt');
+    }
+
+    function isValidSale(data, saleId) {
+      let required = [
+        'clientLabel',
+        'serviceName',
+        'amountFcfa',
+        'pointsEarned',
+        'paymentMethod',
+        'createdAt'
+      ];
+      let allowed = [
+        'id',
+        'clientId',
+        'clientLabel',
+        'familyMemberName',
+        'serviceName',
+        'amountFcfa',
+        'pointsEarned',
+        'paymentMethod',
+        'createdAt',
+        'isRewardUsed'
+      ];
+      return hasRequiredFields(data, required) &&
+             hasOnlyAllowedFields(data, allowed) &&
+             isValidIdField(data, saleId) &&
+             isValidOptionalNullableString(data, 'clientId', 0, 128) &&
+             isValidString(data.clientLabel, 1, 150) &&
+             isValidOptionalNullableString(data, 'familyMemberName', 0, 120) &&
+             isValidString(data.serviceName, 1, 150) &&
+             isValidNonNegInt(data.amountFcfa, 100000000) &&
+             isValidNonNegInt(data.pointsEarned, 1000000) &&
+             isValidPaymentMethod(data.paymentMethod) &&
+             isValidTimestampOrDateString(data.createdAt) &&
+             (!('isRewardUsed' in data) || data.isRewardUsed is bool);
+    }
+
+    function isValidExpense(data, expenseId) {
+      let required = [
+        'title',
+        'category',
+        'amountFcfa',
+        'createdAt'
+      ];
+      let allowed = [
+        'id',
+        'title',
+        'category',
+        'amountFcfa',
+        'createdAt'
+      ];
+      return hasRequiredFields(data, required) &&
+             hasOnlyAllowedFields(data, allowed) &&
+             isValidIdField(data, expenseId) &&
+             isValidString(data.title, 1, 150) &&
+             isValidString(data.category, 1, 80) &&
+             isValidPositiveInt(data.amountFcfa, 100000000) &&
+             isValidTimestampOrDateString(data.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /salons/{salonId} {
+      // Super Admin or the assigned salon manager may read the salon document.
+      allow read: if isSuperAdmin() || isDocManager();
+
+      // Only Super Admin may provision or delete salon tenants.
+      allow create: if isSuperAdmin() &&
+                       isValidSalon(request.resource.data, salonId);
+
+      // Super Admin may update any valid field.
+      // An active salon manager may update ONLY rules, services, and nextMemberNumber.
+      allow update: if isValidSalon(request.resource.data, salonId) &&
+                       (isSuperAdmin() ||
+                        (isDocActiveManager() && isValidManagerSalonUpdate()));
+
+      allow delete: if isSuperAdmin();
+
+      // Public non-PII branding snapshot consumed by web_qr/index.html without login.
+      match /public/branding {
+        allow read: if true;
+        allow create, update: if isSuperAdmin() &&
+                                 isValidPublicBranding(request.resource.data);
+        allow delete: if isSuperAdmin();
+      }
+
+      // Salon client loyalty profiles (contains PII such as phone numbers).
+      match /clients/{clientId} {
+        allow read: if canAccessSalonSubcollection(salonId);
+        allow create: if canAccessSalonSubcollection(salonId) &&
+                         isValidClient(request.resource.data, clientId);
+        allow update: if canAccessSalonSubcollection(salonId) &&
+                         isValidClient(request.resource.data, clientId) &&
+                         areImmutableFieldsUnchanged(['id', 'memberCode', 'createdAt']);
+        allow delete: if canAccessSalonSubcollection(salonId);
+      }
+
+      // Immutable sales ledger; only Super Admin may delete records.
+      match /sales/{saleId} {
+        allow read: if canAccessSalonSubcollection(salonId);
+        allow create: if canAccessSalonSubcollection(salonId) &&
+                         isValidSale(request.resource.data, saleId);
+        allow update: if false;
+        allow delete: if isSuperAdmin();
+      }
+
+      // Expense entries; immutable once created, deletable by Super Admin or active manager.
+      match /expenses/{expenseId} {
+        allow read: if canAccessSalonSubcollection(salonId);
+        allow create: if canAccessSalonSubcollection(salonId) &&
+                         isValidExpense(request.resource.data, expenseId);
+        allow update: if false;
+        allow delete: if canAccessSalonSubcollection(salonId);
+      }
+    }
+
+    // Default deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

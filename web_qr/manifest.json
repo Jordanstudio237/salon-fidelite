@@ -1,0 +1,8 @@
+{
+  "name": "Carte Fidélité Salon",
+  "short_name": "Fidélité",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F8F6F2",
+  "theme_color": "#2B211B"
+}
