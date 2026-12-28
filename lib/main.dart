@@ -22,6 +22,7 @@ class SalonFideliteApp extends StatefulWidget {
 }
 
 class _SalonFideliteAppState extends State<SalonFideliteApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
   late final AppController _controller;
   late final bool _ownsController;
 
@@ -54,19 +55,31 @@ class _SalonFideliteAppState extends State<SalonFideliteApp> {
         final salon = _controller.activeSalon;
         final brandColor = Color(salon.brandColorValue);
 
-        final Widget home = switch (_controller.role) {
-          UserRole.none => LoginScreen(controller: _controller),
-          UserRole.superAdmin => SuperAdminScreen(controller: _controller),
-          UserRole.salonManager => SalonShell(controller: _controller),
-        };
-
         return MaterialApp(
+          navigatorKey: _navigatorKey,
           title: salon.name,
           debugShowCheckedModeBanner: false,
           theme: DynamicTheme.fromBrandColor(brandColor),
-          home: home,
+          home: _RootRouter(controller: _controller),
         );
       },
     );
+  }
+}
+
+/// Stable root router that switches spaces cleanly without causing
+/// `_dependents.isEmpty` assertions when modal sheets close.
+class _RootRouter extends StatelessWidget {
+  const _RootRouter({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (controller.role) {
+      UserRole.none => LoginScreen(controller: controller),
+      UserRole.superAdmin => SuperAdminScreen(controller: controller),
+      UserRole.salonManager => SalonShell(controller: controller),
+    };
   }
 }

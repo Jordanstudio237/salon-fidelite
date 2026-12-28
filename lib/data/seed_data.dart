@@ -17,8 +17,11 @@ class SeedData {
       brandColorValue: 0xFF2B211B,
       logoKey: 'scissors',
       managerPin: '1234',
+      managerPhone: '690001122',
       isActive: true,
-      adminNote: 'Pack Pro • Abonnement actif',
+      plan: SubscriptionPlan.pro,
+      subscriptionExpiresAt: now.add(const Duration(days: 22)),
+      adminNote: 'Pack Pro • Renouvelé par Mobile Money',
       nextMemberNumber: 105,
       rules: const LoyaltyRules(
         mode: LoyaltyMode.both,
@@ -64,6 +67,35 @@ class SeedData {
           priceFcfa: 7500,
           durationMinutes: 90,
           pointsOverride: 25,
+        ),
+      ],
+      stock: const [
+        StockItem(
+          id: 'stk-1',
+          name: 'Gel coiffant fort 500ml',
+          category: 'Produits',
+          quantity: 6,
+          minAlertQty: 2,
+          buyPriceFcfa: 2000,
+          sellPriceFcfa: 3500,
+        ),
+        StockItem(
+          id: 'stk-2',
+          name: 'Boîte de lames (100)',
+          category: 'Consommables',
+          quantity: 1,
+          minAlertQty: 2,
+          buyPriceFcfa: 2500,
+          sellPriceFcfa: 0,
+        ),
+        StockItem(
+          id: 'stk-3',
+          name: 'Huile à barbe bio',
+          category: 'Revente',
+          quantity: 4,
+          minAlertQty: 2,
+          buyPriceFcfa: 3000,
+          sellPriceFcfa: 5000,
         ),
       ],
       clients: [
@@ -199,8 +231,11 @@ class SeedData {
       brandColorValue: 0xFF1E5F4E,
       logoKey: 'spa',
       managerPin: '2222',
+      managerPhone: '677889900',
       isActive: true,
-      adminNote: 'Démo institut de soins & beauté',
+      plan: SubscriptionPlan.standard,
+      subscriptionExpiresAt: now.add(const Duration(days: 3)),
+      adminNote: 'Rappel envoyé : expire dans 3 jours',
       nextMemberNumber: 102,
       rules: const LoyaltyRules(
         mode: LoyaltyMode.pointsOnly,
@@ -234,6 +269,17 @@ class SeedData {
           pointsOverride: 20,
         ),
       ],
+      stock: const [
+        StockItem(
+          id: 'zstk-1',
+          name: 'Masque argile dorée',
+          category: 'Cabine',
+          quantity: 2,
+          minAlertQty: 2,
+          buyPriceFcfa: 4000,
+          sellPriceFcfa: 0,
+        ),
+      ],
       clients: [
         ClientProfile(
           id: 'zc-1',
@@ -264,11 +310,26 @@ class SeedData {
       expenses: const [],
     );
 
+    final banners = [
+      const PromoBanner(
+        id: 'pub-1',
+        title: 'Offre Spéciale Fidélité',
+        message:
+            'Renouvelez votre pack annuel et économisez 2 mois d’abonnement dès aujourd’hui.',
+        ctaLabel: 'Profiter via WhatsApp',
+        targetSector: null,
+        isActive: true,
+        accentColorValue: 0xFF1E5F4E,
+      ),
+    ];
+
     return AppDatabase(
       activeSalonId: salon1.id,
       salons: [salon1, salon2],
+      banners: banners,
       superAdminUsername: defaultSuperAdminUsername,
       superAdminPasswordHash: localHash(defaultSuperAdminPassword),
+      supportWhatsApp: '+237 677 22 58 89',
     );
   }
 }

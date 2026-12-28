@@ -25,6 +25,99 @@ class _ClientsTabState extends State<ClientsTab> {
     super.dispose();
   }
 
+  Future<void> _showSalonQrSheet(BuildContext context) async {
+    final salon = widget.controller.activeSalon;
+    final qrUrl = widget.controller.buildActiveSalonQrUrl();
+    final brandColor = Color(salon.brandColorValue);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 6, 24, 30),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'QR Code d’accueil du salon',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Le client scanne ce code avec son téléphone pour recevoir automatiquement son message de bienvenue et sa carte fidélité (zéro appli à installer).',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 20),
+              QrCodeWidget(data: qrUrl, size: 200, color: brandColor),
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceWarm,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  qrUrl,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: qrUrl));
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Lien du QR Code copié !'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: const Text('Copier le lien'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Fermer'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _showNewClientSheet(BuildContext context) async {
     final nameCtrl = TextEditingController();
     final nickCtrl = TextEditingController();
@@ -32,8 +125,16 @@ class _ClientsTabState extends State<ClientsTab> {
     final noteCtrl = TextEditingController();
     String? referrerId;
 
-    final clients = widget.controller.activeSalon.clients;
-    final rules = widget.controller.activeSalon.rules;
+    final salon = widget.controller.activeSalon;
+    final clients = salon.clients;
+    final rules = salon.rules;
+    final services = salon.services;
+    var recordFirstVisitNow = services.isNotEmpty;
+    ServiceItem? firstService = services.isNotEmpty ? services.first : null;
+    final amountCtrl = TextEditingController(
+      text: firstService != null ? '${firstService.priceFcfa}' : '0',
+    );
+    var payment = PaymentMethod.especes;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -67,7 +168,7 @@ class _ClientsTabState extends State<ClientsTab> {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Seul le prénom suffit. Le code membre est généré automatiquement.',
+                      'Même sans téléphone : entrez simplement son prénom (et le numéro s’il en a un).',
                       style: TextStyle(
                         fontSize: 13,
                         color: AppColors.textSecondary,
@@ -113,6 +214,70 @@ class _ClientsTabState extends State<ClientsTab> {
                         labelText: 'Préférence coupe / soin (optionnel)',
                       ),
                     ),
+                    if (services.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Encaisser sa 1re visite maintenant',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                        value: recordFirstVisitNow,
+                        onChanged: (v) =>
+                            setModalState(() => recordFirstVisitNow = v),
+                      ),
+                      if (recordFirstVisitNow) ...[
+                        DropdownButtonFormField<ServiceItem>(
+                          initialValue: firstService,
+                          decoration: const InputDecoration(
+                            labelText: 'Prestation',
+                          ),
+                          items: services
+                              .map(
+                                (s) => DropdownMenuItem(
+                                  value: s,
+                                  child: Text(
+                                    '${s.name} • ${formatFcfa(s.priceFcfa)}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setModalState(() {
+                                firstService = v;
+                                amountCtrl.text = '${v.priceFcfa}';
+                              });
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: amountCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Montant payé (FCFA)',
+                            prefixIcon: Icon(Icons.payments_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: PaymentMethod.values.map((m) {
+                            return ChoiceChip(
+                              label: Text(m.label),
+                              selected: payment == m,
+                              onSelected: (_) =>
+                                  setModalState(() => payment = m),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ],
                     if (clients.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String?>(
@@ -153,20 +318,35 @@ class _ClientsTabState extends State<ClientsTab> {
                             note: noteCtrl.text,
                             referredByClientId: referrerId,
                           );
+                          if (recordFirstVisitNow && firstService != null) {
+                            final paid =
+                                int.tryParse(amountCtrl.text.trim()) ??
+                                firstService!.priceFcfa;
+                            widget.controller.recordClientVisit(
+                              clientId: created.id,
+                              service: firstService!,
+                              paymentMethod: payment,
+                              customAmountFcfa: paid,
+                            );
+                          }
                           Navigator.of(context).pop();
                           final referralMsg = referrerId != null
-                              ? ' Parrainage appliqué (+${rules.referralBonusReferrer} pts / +${rules.referralBonusNewClient} pts) !'
+                              ? ' Parrainage appliqué (+${rules.referralBonusReferrer} / +${rules.referralBonusNewClient} pts) !'
                               : '';
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
-                                'Bienvenue ${created.name} (${created.memberCode}).$referralMsg',
+                                'Félicitations ${created.name} (${created.memberCode}) ! Bienvenue au salon.$referralMsg',
                               ),
                             ),
                           );
                         },
                         icon: const Icon(Icons.check_rounded),
-                        label: const Text('Créer la fiche'),
+                        label: Text(
+                          recordFirstVisitNow
+                              ? 'Enregistrer client & encaisser'
+                              : 'Créer la fiche',
+                        ),
                       ),
                     ),
                   ],
@@ -182,6 +362,7 @@ class _ClientsTabState extends State<ClientsTab> {
     nickCtrl.dispose();
     phoneCtrl.dispose();
     noteCtrl.dispose();
+    amountCtrl.dispose();
   }
 
   Future<void> _showQuickWalkInSheet(BuildContext context) async {
@@ -308,7 +489,19 @@ class _ClientsTabState extends State<ClientsTab> {
       return;
     }
 
+    final lastSale = widget.controller.lastSaleForClient(client.id);
     var selectedService = salon.services.first;
+    if (lastSale != null) {
+      for (final s in salon.services) {
+        if (lastSale.serviceName.startsWith(s.name)) {
+          selectedService = s;
+          break;
+        }
+      }
+    }
+    final usualAmount = lastSale?.amountFcfa ?? selectedService.priceFcfa;
+    final amountCtrl = TextEditingController(text: '$usualAmount');
+    var discountPercent = 0;
     var payment = PaymentMethod.especes;
     String? selectedFamilyId = preselectedFamilyMemberId;
     var useFreeReward = false;
@@ -346,6 +539,15 @@ class _ClientsTabState extends State<ClientsTab> {
                       style: const TextStyle(
                         fontSize: 19,
                         fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.controller.loyaltyStatusLabel(client),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.success,
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -403,9 +605,47 @@ class _ClientsTabState extends State<ClientsTab> {
                           )
                           .toList(),
                       onChanged: (v) {
-                        if (v != null) setModalState(() => selectedService = v);
+                        if (v != null) {
+                          setModalState(() {
+                            selectedService = v;
+                            amountCtrl.text = '${v.priceFcfa}';
+                          });
+                        }
                       },
                     ),
+                    if (!useFreeReward) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: amountCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: lastSale != null
+                              ? 'Montant payé (habitude : ${formatFcfa(lastSale.amountFcfa)})'
+                              : 'Montant payé (FCFA)',
+                          prefixIcon: const Icon(Icons.payments_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Remise fidélité (optionnel)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: [0, 25, 50].map((pct) {
+                          return ChoiceChip(
+                            label: Text(pct == 0 ? 'Normal' : '-$pct%'),
+                            selected: discountPercent == pct,
+                            onSelected: (_) =>
+                                setModalState(() => discountPercent = pct),
+                          );
+                        }).toList(),
+                      ),
+                    ],
                     if (availableRewards > 0) ...[
                       const SizedBox(height: 10),
                       SwitchListTile(
@@ -450,12 +690,17 @@ class _ClientsTabState extends State<ClientsTab> {
                       width: double.infinity,
                       child: ElevatedButton.icon(
                         onPressed: () {
+                          final basePaid =
+                              int.tryParse(amountCtrl.text.trim()) ??
+                              selectedService.priceFcfa;
                           final res = widget.controller.recordClientVisit(
                             clientId: client.id,
                             service: selectedService,
                             paymentMethod: payment,
                             familyMemberId: selectedFamilyId,
                             useFreeReward: useFreeReward,
+                            customAmountFcfa: basePaid,
+                            discountPercent: useFreeReward ? 0 : discountPercent,
                           );
                           Navigator.of(context).pop();
                           final who = res.familyMemberName ?? res.clientName;
@@ -474,7 +719,7 @@ class _ClientsTabState extends State<ClientsTab> {
                         label: Text(
                           useFreeReward
                               ? 'Valider (OFFERT)'
-                              : 'Valider (+1 visite • ${formatFcfa(selectedService.priceFcfa)})',
+                              : 'Valider (+1 visite • ${formatFcfa(((int.tryParse(amountCtrl.text.trim()) ?? selectedService.priceFcfa) * (100 - discountPercent) / 100).round())})',
                         ),
                       ),
                     ),
@@ -486,6 +731,7 @@ class _ClientsTabState extends State<ClientsTab> {
         );
       },
     );
+    amountCtrl.dispose();
   }
 
   Future<void> _showClientDetails(
@@ -813,9 +1059,14 @@ class _ClientsTabState extends State<ClientsTab> {
       appBar: AppBar(
         title: Text(salon.name),
         actions: [
+          IconButton(
+            onPressed: () => _showSalonQrSheet(context),
+            icon: const Icon(Icons.qr_code_2_rounded),
+            tooltip: 'QR Code client du salon',
+          ),
           if (widget.controller.db.salons.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(right: 12),
+              padding: const EdgeInsets.only(right: 8),
               child: TextButton.icon(
                 onPressed: () => _showQuickWalkInSheet(context),
                 icon: const Icon(Icons.flash_on_rounded, size: 18),
@@ -826,7 +1077,7 @@ class _ClientsTabState extends State<ClientsTab> {
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showNewClientSheet(context),
-        icon: const Icon(Icons.person_add_alt_1_rounded),
+        icon: const Icon(Icons.add_rounded),
         label: const Text('Nouveau client'),
       ),
       body: Column(
@@ -837,7 +1088,7 @@ class _ClientsTabState extends State<ClientsTab> {
               controller: _searchCtrl,
               onChanged: (v) => setState(() => _query = v),
               decoration: InputDecoration(
-                hintText: 'Rechercher nom, surnom, enfant ou 4 chiffres...',
+                hintText: 'Tapez la 1re lettre du prénom ou numéro...',
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: _query.isEmpty
                     ? null
@@ -959,6 +1210,18 @@ class _ClientsTabState extends State<ClientsTab> {
                                           ),
                                         ),
                                         const SizedBox(height: 6),
+                                        Text(
+                                          widget.controller
+                                              .loyaltyStatusLabel(client),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: client.freeRewardsReady > 0
+                                                ? AppColors.success
+                                                : brandColor,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
                                         Wrap(
                                           spacing: 8,
                                           children: [
@@ -967,7 +1230,7 @@ class _ClientsTabState extends State<ClientsTab> {
                                               Text(
                                                 '${client.pointsBalance} pts',
                                                 style: TextStyle(
-                                                  fontSize: 12.5,
+                                                  fontSize: 12,
                                                   fontWeight: FontWeight.w700,
                                                   color: brandColor,
                                                 ),
@@ -977,7 +1240,21 @@ class _ClientsTabState extends State<ClientsTab> {
                                               Text(
                                                 '${client.cycleVisits}/${rules.visitsForFreeService} visites',
                                                 style: const TextStyle(
-                                                  fontSize: 12.5,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      AppColors.textSecondary,
+                                                ),
+                                              ),
+                                            if (widget.controller
+                                                    .usualAmountForClient(
+                                                      client.id,
+                                                    ) !=
+                                                null)
+                                              Text(
+                                                'Hab. ${formatFcfa(widget.controller.usualAmountForClient(client.id)!)}',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
                                                   fontWeight: FontWeight.w600,
                                                   color:
                                                       AppColors.textSecondary,

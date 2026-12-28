@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 class SalonLogoOption {
@@ -13,11 +15,13 @@ class SalonLogoBadge extends StatelessWidget {
     super.key,
     required this.logoKey,
     required this.color,
+    this.logoBase64,
     this.size = 48,
     this.borderRadius = 14,
   });
 
   final String logoKey;
+  final String? logoBase64;
   final Color color;
   final double size;
   final double borderRadius;
@@ -42,6 +46,28 @@ class SalonLogoBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (logoBase64 != null && logoBase64!.isNotEmpty) {
+      try {
+        final bytes = base64Decode(logoBase64!);
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(borderRadius),
+          child: Container(
+            width: size,
+            height: size,
+            color: color,
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.cover,
+              width: size,
+              height: size,
+            ),
+          ),
+        );
+      } catch (_) {
+        // Fallback cleanly to icon badge if image bytes are invalid.
+      }
+    }
+
     return Container(
       width: size,
       height: size,

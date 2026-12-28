@@ -34,10 +34,16 @@ class FirebaseCloudConfig {
         .padLeft(8, '0')
         .substring(2)
         .toUpperCase();
+    final phoneDigits = salon.managerPhone.replaceAll(RegExp(r'\D'), '');
+    final formattedPhone = phoneDigits.length == 9 && phoneDigits.startsWith('6')
+        ? '237$phoneDigits'
+        : phoneDigits;
     final uri = Uri.parse(base).replace(
       queryParameters: {
         'salon': salon.name,
         'sector': salon.sector.label,
+        if (salon.city.trim().isNotEmpty) 'city': salon.city.trim(),
+        if (formattedPhone.isNotEmpty) 'tel': formattedPhone,
         'color': hex,
         'pts': '${salon.rules.pointsPerVisit}',
         'seuil': '${salon.rules.pointsRewardThreshold}',
@@ -60,6 +66,28 @@ class FirestorePaths {
   static String clients(String salonId) => 'salons/$salonId/clients';
   static String sales(String salonId) => 'salons/$salonId/sales';
   static String expenses(String salonId) => 'salons/$salonId/expenses';
+  static String notifications(String salonId) =>
+      'salons/$salonId/notifications';
+
+  /// Structured push notification payload ready for Firebase Cloud Messaging.
+  static Map<String, dynamic> buildVisitNotificationPayload({
+    required SalonTenant salon,
+    required ClientProfile client,
+    required int pointsEarned,
+    required String statusLabel,
+  }) {
+    return {
+      'salonId': salon.id,
+      'salonName': salon.name,
+      'clientId': client.id,
+      'memberCode': client.memberCode,
+      'title': '🎉 Visite validée chez ${salon.name}',
+      'body': '+$pointsEarned pts ! $statusLabel',
+      'pointsEarned': pointsEarned,
+      'status': 'pending',
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+  }
 
   /// Safe public payload containing NO PII (matches `isValidPublicBranding`).
   static Map<String, dynamic> toPublicBrandingDoc(SalonTenant salon) {

@@ -21,6 +21,33 @@ enum BusinessSector {
   }
 }
 
+enum SubscriptionPlan {
+  trial('Essai gratuit', 0),
+  standard('Standard', 5000),
+  pro('Pro', 10000);
+
+  const SubscriptionPlan(this.label, this.monthlyPriceFcfa);
+  final String label;
+  final int monthlyPriceFcfa;
+
+  static SubscriptionPlan fromName(String? raw) {
+    return SubscriptionPlan.values.firstWhere(
+      (e) => e.name == raw,
+      orElse: () => SubscriptionPlan.trial,
+    );
+  }
+}
+
+enum SubscriptionStatus {
+  active('Actif'),
+  expiringSoon('Expire bientôt'),
+  expired('Expiré'),
+  suspended('Suspendu');
+
+  const SubscriptionStatus(this.label);
+  final String label;
+}
+
 enum LoyaltyMode {
   both('Points + Visites'),
   pointsOnly('Points uniquement'),
@@ -168,6 +195,145 @@ class ServiceItem {
       priceFcfa: json['priceFcfa'] as int,
       durationMinutes: json['durationMinutes'] as int? ?? 30,
       pointsOverride: json['pointsOverride'] as int?,
+    );
+  }
+}
+
+class StockItem {
+  const StockItem({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.quantity,
+    required this.minAlertQty,
+    required this.buyPriceFcfa,
+    required this.sellPriceFcfa,
+  });
+
+  final String id;
+  final String name;
+  final String category;
+  final int quantity;
+  final int minAlertQty;
+  final int buyPriceFcfa;
+  final int sellPriceFcfa;
+
+  bool get isLowStock => quantity <= minAlertQty;
+  int get totalValueFcfa => quantity * buyPriceFcfa;
+
+  StockItem copyWith({
+    String? name,
+    String? category,
+    int? quantity,
+    int? minAlertQty,
+    int? buyPriceFcfa,
+    int? sellPriceFcfa,
+  }) {
+    return StockItem(
+      id: id,
+      name: name ?? this.name,
+      category: category ?? this.category,
+      quantity: quantity ?? this.quantity,
+      minAlertQty: minAlertQty ?? this.minAlertQty,
+      buyPriceFcfa: buyPriceFcfa ?? this.buyPriceFcfa,
+      sellPriceFcfa: sellPriceFcfa ?? this.sellPriceFcfa,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'category': category,
+    'quantity': quantity,
+    'minAlertQty': minAlertQty,
+    'buyPriceFcfa': buyPriceFcfa,
+    'sellPriceFcfa': sellPriceFcfa,
+  };
+
+  factory StockItem.fromJson(Map<String, dynamic> json) {
+    return StockItem(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      category: json['category'] as String? ?? 'Produits',
+      quantity: json['quantity'] as int? ?? 0,
+      minAlertQty: json['minAlertQty'] as int? ?? 2,
+      buyPriceFcfa: json['buyPriceFcfa'] as int? ?? 0,
+      sellPriceFcfa: json['sellPriceFcfa'] as int? ?? 0,
+    );
+  }
+}
+
+class PromoBanner {
+  const PromoBanner({
+    required this.id,
+    required this.title,
+    required this.message,
+    required this.ctaLabel,
+    this.targetSector,
+    this.isActive = true,
+    this.accentColorValue = 0xFF1E5F4E,
+  });
+
+  final String id;
+  final String title;
+  final String message;
+  final String ctaLabel;
+
+  /// Null means shown to ALL salons.
+  final BusinessSector? targetSector;
+  final bool isActive;
+  final int accentColorValue;
+
+  bool appliesTo(SalonTenant salon) {
+    if (!isActive) return false;
+    if (targetSector == null) return true;
+    return targetSector == salon.sector;
+  }
+
+  PromoBanner copyWith({
+    String? title,
+    String? message,
+    String? ctaLabel,
+    BusinessSector? targetSector,
+    bool clearTargetSector = false,
+    bool? isActive,
+    int? accentColorValue,
+  }) {
+    return PromoBanner(
+      id: id,
+      title: title ?? this.title,
+      message: message ?? this.message,
+      ctaLabel: ctaLabel ?? this.ctaLabel,
+      targetSector: clearTargetSector
+          ? null
+          : (targetSector ?? this.targetSector),
+      isActive: isActive ?? this.isActive,
+      accentColorValue: accentColorValue ?? this.accentColorValue,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'message': message,
+    'ctaLabel': ctaLabel,
+    'targetSector': targetSector?.name,
+    'isActive': isActive,
+    'accentColorValue': accentColorValue,
+  };
+
+  factory PromoBanner.fromJson(Map<String, dynamic> json) {
+    final sectorRaw = json['targetSector'] as String?;
+    return PromoBanner(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      message: json['message'] as String,
+      ctaLabel: json['ctaLabel'] as String? ?? 'Contacter le support',
+      targetSector: sectorRaw == null
+          ? null
+          : BusinessSector.fromName(sectorRaw),
+      isActive: json['isActive'] as bool? ?? true,
+      accentColorValue: json['accentColorValue'] as int? ?? 0xFF1E5F4E,
     );
   }
 }
@@ -437,35 +603,77 @@ class SalonTenant {
     required this.sector,
     required this.brandColorValue,
     required this.logoKey,
+    this.logoBase64,
     required this.managerPin,
+    this.managerPhone = '',
     required this.isActive,
+    required this.plan,
+    required this.subscriptionExpiresAt,
     required this.rules,
     required this.services,
     required this.clients,
     required this.sales,
     required this.expenses,
+    this.stock = const [],
     required this.nextMemberNumber,
     this.adminNote = '',
   });
 
-  /// Controlled exclusively by Super Admin.
+  /// Self-customizable by the salon manager.
   final String id;
   final String name;
   final String city;
   final BusinessSector sector;
   final int brandColorValue;
   final String logoKey;
+
+  /// Optional custom imported logo encoded as Base64 bytes (works offline).
+  final String? logoBase64;
   final String managerPin;
+  final String managerPhone;
+
+  /// Controlled EXCLUSIVELY by Super Admin (remote SaaS billing & lock).
   final bool isActive;
+  final SubscriptionPlan plan;
+  final DateTime subscriptionExpiresAt;
   final String adminNote;
 
-  /// Controlled by the salon manager.
+  /// Salon operations.
   final LoyaltyRules rules;
   final List<ServiceItem> services;
   final List<ClientProfile> clients;
   final List<SaleRecord> sales;
   final List<ExpenseRecord> expenses;
+  final List<StockItem> stock;
   final int nextMemberNumber;
+
+  int get daysUntilExpiry {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final exp = DateTime(
+      subscriptionExpiresAt.year,
+      subscriptionExpiresAt.month,
+      subscriptionExpiresAt.day,
+    );
+    return exp.difference(today).inDays;
+  }
+
+  SubscriptionStatus get subscriptionStatus {
+    if (!isActive) return SubscriptionStatus.suspended;
+    final days = daysUntilExpiry;
+    if (days < 0) return SubscriptionStatus.expired;
+    if (days <= 5) return SubscriptionStatus.expiringSoon;
+    return SubscriptionStatus.active;
+  }
+
+  bool get isLocked =>
+      subscriptionStatus == SubscriptionStatus.suspended ||
+      subscriptionStatus == SubscriptionStatus.expired;
+
+  int get lowStockCount => stock.where((item) => item.isLowStock).length;
+
+  int get totalStockValueFcfa =>
+      stock.fold<int>(0, (sum, item) => sum + item.totalValueFcfa);
 
   SalonTenant copyWith({
     String? name,
@@ -473,14 +681,20 @@ class SalonTenant {
     BusinessSector? sector,
     int? brandColorValue,
     String? logoKey,
+    String? logoBase64,
+    bool clearLogoBase64 = false,
     String? managerPin,
+    String? managerPhone,
     bool? isActive,
+    SubscriptionPlan? plan,
+    DateTime? subscriptionExpiresAt,
     String? adminNote,
     LoyaltyRules? rules,
     List<ServiceItem>? services,
     List<ClientProfile>? clients,
     List<SaleRecord>? sales,
     List<ExpenseRecord>? expenses,
+    List<StockItem>? stock,
     int? nextMemberNumber,
   }) {
     return SalonTenant(
@@ -490,14 +704,20 @@ class SalonTenant {
       sector: sector ?? this.sector,
       brandColorValue: brandColorValue ?? this.brandColorValue,
       logoKey: logoKey ?? this.logoKey,
+      logoBase64: clearLogoBase64 ? null : (logoBase64 ?? this.logoBase64),
       managerPin: managerPin ?? this.managerPin,
+      managerPhone: managerPhone ?? this.managerPhone,
       isActive: isActive ?? this.isActive,
+      plan: plan ?? this.plan,
+      subscriptionExpiresAt:
+          subscriptionExpiresAt ?? this.subscriptionExpiresAt,
       adminNote: adminNote ?? this.adminNote,
       rules: rules ?? this.rules,
       services: services ?? this.services,
       clients: clients ?? this.clients,
       sales: sales ?? this.sales,
       expenses: expenses ?? this.expenses,
+      stock: stock ?? this.stock,
       nextMemberNumber: nextMemberNumber ?? this.nextMemberNumber,
     );
   }
@@ -509,18 +729,25 @@ class SalonTenant {
     'sector': sector.name,
     'brandColorValue': brandColorValue,
     'logoKey': logoKey,
+    'logoBase64': logoBase64,
     'managerPin': managerPin,
+    'managerPhone': managerPhone,
     'isActive': isActive,
+    'plan': plan.name,
+    'subscriptionExpiresAt': subscriptionExpiresAt.toIso8601String(),
     'adminNote': adminNote,
     'rules': rules.toJson(),
     'services': services.map((e) => e.toJson()).toList(),
     'clients': clients.map((e) => e.toJson()).toList(),
     'sales': sales.map((e) => e.toJson()).toList(),
     'expenses': expenses.map((e) => e.toJson()).toList(),
+    'stock': stock.map((e) => e.toJson()).toList(),
     'nextMemberNumber': nextMemberNumber,
   };
 
   factory SalonTenant.fromJson(Map<String, dynamic> json) {
+    final defaultExpiry = DateTime.now().add(const Duration(days: 14));
+    final expiryRaw = json['subscriptionExpiresAt'] as String?;
     return SalonTenant(
       id: json['id'] as String,
       name: json['name'] as String,
@@ -528,8 +755,14 @@ class SalonTenant {
       sector: BusinessSector.fromName(json['sector'] as String?),
       brandColorValue: json['brandColorValue'] as int? ?? 0xFF2B211B,
       logoKey: json['logoKey'] as String? ?? 'scissors',
+      logoBase64: json['logoBase64'] as String?,
       managerPin: json['managerPin'] as String? ?? '1234',
+      managerPhone: json['managerPhone'] as String? ?? '',
       isActive: json['isActive'] as bool? ?? true,
+      plan: SubscriptionPlan.fromName(json['plan'] as String?),
+      subscriptionExpiresAt: expiryRaw != null
+          ? DateTime.parse(expiryRaw)
+          : defaultExpiry,
       adminNote: json['adminNote'] as String? ?? '',
       rules: LoyaltyRules.fromJson(
         (json['rules'] as Map<String, dynamic>?) ?? const {},
@@ -546,6 +779,9 @@ class SalonTenant {
       expenses: (json['expenses'] as List<dynamic>? ?? [])
           .map((e) => ExpenseRecord.fromJson(e as Map<String, dynamic>))
           .toList(),
+      stock: (json['stock'] as List<dynamic>? ?? [])
+          .map((e) => StockItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
       nextMemberNumber: json['nextMemberNumber'] as int? ?? 100,
     );
   }
@@ -555,14 +791,49 @@ class AppDatabase {
   const AppDatabase({
     required this.activeSalonId,
     required this.salons,
+    required this.banners,
     required this.superAdminUsername,
     required this.superAdminPasswordHash,
+    this.supportWhatsApp = '+237 677 22 58 89',
+    this.standardMonthlyPriceFcfa = 5000,
+    this.proMonthlyPriceFcfa = 10000,
+    this.trialDurationDays = 30,
+    this.claimedTrialPhoneHashes = const [],
+    this.lastSeenAt,
   });
 
   final String activeSalonId;
   final List<SalonTenant> salons;
+  final List<PromoBanner> banners;
   final String superAdminUsername;
   final String superAdminPasswordHash;
+  final String supportWhatsApp;
+
+  /// Super Admin editable SaaS subscription pricing (in FCFA).
+  final int standardMonthlyPriceFcfa;
+  final int proMonthlyPriceFcfa;
+  final int trialDurationDays;
+
+  int priceForPlan(SubscriptionPlan plan) {
+    return switch (plan) {
+      SubscriptionPlan.trial => 0,
+      SubscriptionPlan.standard => standardMonthlyPriceFcfa,
+      SubscriptionPlan.pro => proMonthlyPriceFcfa,
+    };
+  }
+
+  /// Hashed phone numbers that already used their 1-month free trial.
+  final List<String> claimedTrialPhoneHashes;
+
+  /// Highest timestamp seen to detect offline phone clock rollback tampering.
+  final DateTime? lastSeenAt;
+
+  bool get isClockTampered {
+    if (lastSeenAt == null) return false;
+    return DateTime.now().isBefore(
+      lastSeenAt!.subtract(const Duration(minutes: 5)),
+    );
+  }
 
   SalonTenant get activeSalon {
     return salons.firstWhere(
@@ -574,14 +845,30 @@ class AppDatabase {
   AppDatabase copyWith({
     String? activeSalonId,
     List<SalonTenant>? salons,
+    List<PromoBanner>? banners,
     String? superAdminPasswordHash,
+    String? supportWhatsApp,
+    int? standardMonthlyPriceFcfa,
+    int? proMonthlyPriceFcfa,
+    int? trialDurationDays,
+    List<String>? claimedTrialPhoneHashes,
+    DateTime? lastSeenAt,
   }) {
     return AppDatabase(
       activeSalonId: activeSalonId ?? this.activeSalonId,
       salons: salons ?? this.salons,
+      banners: banners ?? this.banners,
       superAdminUsername: superAdminUsername,
       superAdminPasswordHash:
           superAdminPasswordHash ?? this.superAdminPasswordHash,
+      supportWhatsApp: supportWhatsApp ?? this.supportWhatsApp,
+      standardMonthlyPriceFcfa:
+          standardMonthlyPriceFcfa ?? this.standardMonthlyPriceFcfa,
+      proMonthlyPriceFcfa: proMonthlyPriceFcfa ?? this.proMonthlyPriceFcfa,
+      trialDurationDays: trialDurationDays ?? this.trialDurationDays,
+      claimedTrialPhoneHashes:
+          claimedTrialPhoneHashes ?? this.claimedTrialPhoneHashes,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
     );
   }
 
@@ -589,18 +876,38 @@ class AppDatabase {
     'activeSalonId': activeSalonId,
     'superAdminUsername': superAdminUsername,
     'superAdminPasswordHash': superAdminPasswordHash,
+    'supportWhatsApp': supportWhatsApp,
+    'standardMonthlyPriceFcfa': standardMonthlyPriceFcfa,
+    'proMonthlyPriceFcfa': proMonthlyPriceFcfa,
+    'trialDurationDays': trialDurationDays,
+    'claimedTrialPhoneHashes': claimedTrialPhoneHashes,
+    'lastSeenAt': lastSeenAt?.toIso8601String(),
     'salons': salons.map((e) => e.toJson()).toList(),
+    'banners': banners.map((e) => e.toJson()).toList(),
   });
 
   factory AppDatabase.fromRawJson(String raw) {
     final json = jsonDecode(raw) as Map<String, dynamic>;
+    final lastSeenRaw = json['lastSeenAt'] as String?;
     return AppDatabase(
       activeSalonId: json['activeSalonId'] as String,
       superAdminUsername: json['superAdminUsername'] as String? ?? 'Jordan',
-      superAdminPasswordHash:
-          json['superAdminPasswordHash'] as String? ?? '',
+      superAdminPasswordHash: json['superAdminPasswordHash'] as String? ?? '',
+      supportWhatsApp: json['supportWhatsApp'] as String? ?? '+237 677 22 58 89',
+      standardMonthlyPriceFcfa:
+          json['standardMonthlyPriceFcfa'] as int? ?? 5000,
+      proMonthlyPriceFcfa: json['proMonthlyPriceFcfa'] as int? ?? 10000,
+      trialDurationDays: json['trialDurationDays'] as int? ?? 30,
+      claimedTrialPhoneHashes:
+          (json['claimedTrialPhoneHashes'] as List<dynamic>? ?? [])
+              .map((e) => e as String)
+              .toList(),
+      lastSeenAt: lastSeenRaw != null ? DateTime.parse(lastSeenRaw) : null,
       salons: (json['salons'] as List<dynamic>)
           .map((e) => SalonTenant.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      banners: (json['banners'] as List<dynamic>? ?? [])
+          .map((e) => PromoBanner.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }
@@ -647,7 +954,7 @@ String formatDateTimeShort(DateTime date) {
 /// Lightweight deterministic hash for local prototype credential storage.
 /// In production with Firebase, replace with Firebase Auth.
 String localHash(String input) {
-  const salt = 'jordan_loyalty_local_v2';
+  const salt = 'jordan_loyalty_local_v3';
   final combined = '$salt::$input';
   var h1 = 0x811c9dc5;
   var h2 = 0x01000193;
