@@ -24,12 +24,12 @@ class AppColors {
   static const Color dangerSoft = Color(0xFFFCE8E7);
 
   static const List<BrandPaletteOption> presets = [
-    BrandPaletteOption('Espresso', 0xFF2B211B),
-    BrandPaletteOption('Émeraude', 0xFF1E5F4E),
-    BrandPaletteOption('Bordeaux', 0xFF6E2634),
+    BrandPaletteOption('Vert Émeraude Luxe', 0xFF145A4A),
+    BrandPaletteOption('Or & Noir', 0xFF2B211B),
+    BrandPaletteOption('Bordeaux Salon', 0xFF6E2634),
+    BrandPaletteOption('Rose Poudré', 0xFFB06D7A),
     BrandPaletteOption('Bleu Nuit', 0xFF1E3A5F),
     BrandPaletteOption('Terre Cuite', 0xFF9C4A2F),
-    BrandPaletteOption('Prune', 0xFF4A2C5A),
   ];
 }
 

@@ -1,11 +1,16 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/salon_models.dart';
+import '../services/app_update_service.dart';
 import '../services/brand_helpers.dart';
 import '../state/app_controller.dart';
 import '../theme/dynamic_theme.dart';
 import '../widgets/color_picker_dialog.dart';
+import '../widgets/location_picker_dialog.dart';
+import '../widgets/password_strength_indicator.dart';
 import '../widgets/salon_logo_badge.dart';
+import 'legal_screen.dart';
 import 'services_tab.dart';
 
 class SettingsTab extends StatefulWidget {
@@ -87,6 +92,9 @@ class _SettingsTabState extends State<SettingsTab> {
     final nameCtrl = TextEditingController(text: salon.name);
     final cityCtrl = TextEditingController(text: salon.city);
     final pinCtrl = TextEditingController(text: salon.managerPin);
+    double? latitude = salon.latitude;
+    double? longitude = salon.longitude;
+    var clearedCoordinates = false;
     var sector = salon.sector;
     var colorValue = salon.brandColorValue;
     var logoKey = salon.logoKey;
@@ -142,28 +150,86 @@ class _SettingsTabState extends State<SettingsTab> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: cityCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Ville / Quartier',
-                            ),
+                    TextField(
+                      controller: cityCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Ville / Quartier',
+                        helperText: latitude != null && longitude != null
+                            ? 'Position GPS : ${latitude!.toStringAsFixed(4)}, ${longitude!.toStringAsFixed(4)}'
+                            : 'Écrivez ou touchez l’icône carte pour localiser',
+                        prefixIcon: IconButton(
+                          tooltip: 'Choisir sur la carte (GPS ou recherche)',
+                          icon: Icon(
+                            latitude != null && longitude != null
+                                ? Icons.location_on_rounded
+                                : Icons.location_on_outlined,
+                            color: latitude != null && longitude != null
+                                ? Color(colorValue)
+                                : null,
                           ),
+                          onPressed: () async {
+                            final picked = await showLocationPickerDialog(
+                              context,
+                              initialQuery: cityCtrl.text,
+                              initialLatitude: latitude,
+                              initialLongitude: longitude,
+                              accentColor: Color(colorValue),
+                            );
+                            if (picked == null) return;
+                            setModalState(() {
+                              cityCtrl.text = picked.label;
+                              latitude = picked.latitude;
+                              longitude = picked.longitude;
+                              clearedCoordinates = false;
+                            });
+                          },
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: pinCtrl,
-                            obscureText: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Mot de passe',
-                            ),
-                          ),
-                        ),
-                      ],
+                        suffixIcon: latitude != null && longitude != null
+                            ? IconButton(
+                                tooltip: 'Effacer la position GPS',
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () => setModalState(() {
+                                  latitude = null;
+                                  longitude = null;
+                                  clearedCoordinates = true;
+                                }),
+                              )
+                            : IconButton(
+                                tooltip: 'Ouvrir la carte',
+                                icon: Icon(
+                                  Icons.map_outlined,
+                                  color: Color(colorValue),
+                                  size: 20,
+                                ),
+                                onPressed: () async {
+                                  final picked = await showLocationPickerDialog(
+                                    context,
+                                    initialQuery: cityCtrl.text,
+                                    initialLatitude: latitude,
+                                    initialLongitude: longitude,
+                                    accentColor: Color(colorValue),
+                                  );
+                                  if (picked == null) return;
+                                  setModalState(() {
+                                    cityCtrl.text = picked.label;
+                                    latitude = picked.latitude;
+                                    longitude = picked.longitude;
+                                    clearedCoordinates = false;
+                                  });
+                                },
+                              ),
+                      ),
                     ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: pinCtrl,
+                      obscureText: true,
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Mot de passe (min. 8 car.)',
+                      ),
+                    ),
+                    PasswordStrengthIndicator(password: pinCtrl.text),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<BusinessSector>(
                       initialValue: sector,
@@ -232,8 +298,11 @@ class _SettingsTabState extends State<SettingsTab> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
                       children: [
                         const Text(
                           'Votre logo / icône',
@@ -242,8 +311,9 @@ class _SettingsTabState extends State<SettingsTab> {
                             fontSize: 13.5,
                           ),
                         ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                        Wrap(
+                          spacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (logoBase64 != null)
                               TextButton(
@@ -304,9 +374,23 @@ class _SettingsTabState extends State<SettingsTab> {
                       width: double.infinity,
                       child: ElevatedButton(
                         onPressed: () {
+                          final trimmedPin = pinCtrl.text.trim();
+                          if (trimmedPin.isNotEmpty && trimmedPin.length < 8) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Le mot de passe doit contenir au moins 8 caractères.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
                           widget.controller.updateActiveSalonBranding(
                             name: nameCtrl.text,
                             city: cityCtrl.text,
+                            latitude: latitude,
+                            longitude: longitude,
+                            clearCoordinates: clearedCoordinates,
                             sector: sector,
                             brandColorValue: colorValue,
                             logoKey: logoKey,
@@ -408,8 +492,117 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
           const SizedBox(height: 18),
           const Text(
+            'Moyens de paiement',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  title: const Text('Espèces'),
+                  subtitle: const Text('Activé par défaut en caisse'),
+                  value: salon.paymentSettings.enableCash,
+                  onChanged: (v) {
+                    if (!v &&
+                        !salon.paymentSettings.enableMobileMoney &&
+                        !salon.paymentSettings.enableCard) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Gardez au moins un moyen de paiement activé.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    widget.controller.updatePaymentSettings(
+                      salon.paymentSettings.copyWith(enableCash: v),
+                    );
+                  },
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                SwitchListTile(
+                  title: const Text('Mobile Money (MTN / Orange)'),
+                  subtitle: const Text(
+                    'Afficher ou masquer dans Caisse & Budget',
+                  ),
+                  value: salon.paymentSettings.enableMobileMoney,
+                  onChanged: (v) {
+                    if (!v &&
+                        !salon.paymentSettings.enableCash &&
+                        !salon.paymentSettings.enableCard) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Gardez au moins un moyen de paiement activé.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    widget.controller.updatePaymentSettings(
+                      salon.paymentSettings.copyWith(enableMobileMoney: v),
+                    );
+                  },
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                SwitchListTile(
+                  title: const Text('Carte bancaire'),
+                  subtitle: const Text(
+                    'Afficher ou masquer dans Caisse & Budget',
+                  ),
+                  value: salon.paymentSettings.enableCard,
+                  onChanged: (v) {
+                    if (!v &&
+                        !salon.paymentSettings.enableCash &&
+                        !salon.paymentSettings.enableMobileMoney) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Gardez au moins un moyen de paiement activé.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    widget.controller.updatePaymentSettings(
+                      salon.paymentSettings.copyWith(enableCard: v),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          const Text(
             'Programme de fidélité',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: brandColor.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: brandColor.withValues(alpha: 0.22)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded, size: 18, color: brandColor),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Règle active : ${widget.controller.loyaltyRuleSummary}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Card(
@@ -468,28 +661,20 @@ class _SettingsTabState extends State<SettingsTab> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _refReferrerCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Bonus parrain (pts)',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _refNewCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Bonus filleul (pts)',
-                          ),
-                        ),
-                      ),
-                    ],
+                  TextField(
+                    controller: _refReferrerCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Bonus parrain (points gagnés)',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _refNewCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Bonus filleul (points offerts)',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   SwitchListTile(
@@ -516,10 +701,345 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
           const SizedBox(height: 16),
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.logout_rounded),
-              title: const Text('Se déconnecter / Changer de rôle'),
-              onTap: widget.controller.logout,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Équipe / Coiffeurs',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final ctrl = TextEditingController();
+                          final added = await showDialog<String>(
+                            context: context,
+                            builder: (dialogCtx) => AlertDialog(
+                              title: const Text('Ajouter un coiffeur'),
+                              content: TextField(
+                                controller: ctrl,
+                                autofocus: true,
+                                decoration: const InputDecoration(
+                                  hintText: 'Ex. Marcel, Aline…',
+                                ),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(dialogCtx).pop(),
+                                  child: const Text('Annuler'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.of(dialogCtx)
+                                      .pop(ctrl.text.trim()),
+                                  child: const Text('Ajouter'),
+                                ),
+                              ],
+                            ),
+                          );
+                          ctrl.dispose();
+                          if (added != null && added.isNotEmpty) {
+                            widget.controller.updateStaffMembers([
+                              ...widget.controller.activeSalon.staffMembers,
+                              added,
+                            ]);
+                          }
+                        },
+                        icon: const Icon(Icons.person_add_outlined, size: 18),
+                        label: const Text('Ajouter'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (widget.controller.activeSalon.staffMembers.isEmpty)
+                    const Text(
+                      'Ajoutez vos coiffeurs pour suivre le chiffre d’affaires par employé dans Caisse & Budget.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: widget.controller.activeSalon.staffMembers
+                          .map(
+                            (member) => InputChip(
+                              label: Text(member),
+                              onDeleted: () {
+                                final updated = widget
+                                    .controller.activeSalon.staffMembers
+                                    .where((e) => e != member)
+                                    .toList();
+                                widget.controller.updateStaffMembers(updated);
+                              },
+                            ),
+                          )
+                          .toList(),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(
+                    Icons.sync_rounded,
+                    color: switch (widget.controller.syncStatus.name) {
+                      'synced' => AppColors.success,
+                      'error' => AppColors.danger,
+                      _ => AppColors.warning,
+                    },
+                  ),
+                  title: Text(
+                    'Statut de synchronisation : ${widget.controller.syncStatus.label}',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${widget.controller.syncQueue.pendingCount} modification(s) en attente hors-ligne'
+                    '${widget.controller.lastSyncedAt != null ? '\nDernière synchro : ${widget.controller.lastSyncedAt!.hour.toString().padLeft(2, '0')}:${widget.controller.lastSyncedAt!.minute.toString().padLeft(2, '0')}' : ''}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      final ok = await widget.controller.forceSyncNow();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            ok
+                                ? 'Sauvegarde & synchronisation terminées !'
+                                : 'Impossible de synchroniser pour le moment.',
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Sync'),
+                  ),
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.backup_outlined),
+                  title: const Text('Exporter / Importer sauvegarde (JSON)'),
+                  subtitle: const Text(
+                    'Copie complète de vos clients, ventes, stock et règles.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () async {
+                    await showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      showDragHandle: true,
+                      backgroundColor: AppColors.surface,
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(24),
+                        ),
+                      ),
+                      builder: (sheetCtx) {
+                        final importCtrl = TextEditingController();
+                        return Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            4,
+                            20,
+                            MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'Sauvegarde locale JSON',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              ElevatedButton.icon(
+                                onPressed: () async {
+                                  final json = widget.controller
+                                      .exportActiveSalonBackupJson();
+                                  await Clipboard.setData(
+                                    ClipboardData(text: json),
+                                  );
+                                  if (!sheetCtx.mounted) return;
+                                  Navigator.of(sheetCtx).pop();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Sauvegarde JSON copiée dans le presse-papiers !',
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy_rounded),
+                                label: const Text('Copier la sauvegarde JSON'),
+                              ),
+                              const SizedBox(height: 14),
+                              TextField(
+                                controller: importCtrl,
+                                maxLines: 4,
+                                decoration: const InputDecoration(
+                                  labelText: 'Restaurer (coller le JSON ici)',
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  final ok = widget.controller
+                                      .importActiveSalonBackupJson(
+                                    importCtrl.text,
+                                  );
+                                  Navigator.of(sheetCtx).pop();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        ok
+                                            ? 'Données restaurées avec succès !'
+                                            : 'JSON invalide — restauration annulée.',
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.restore_rounded),
+                                label: const Text('Restaurer cette sauvegarde'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: const Text('Confidentialité & CGU'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => LegalScreen(
+                        initialTab: LegalDocTab.privacy,
+                        supportWhatsApp: widget.controller.db.supportWhatsApp,
+                      ),
+                    ),
+                  ),
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.system_update_rounded),
+                  title: const Text('Vérifier les mises à jour'),
+                  subtitle: const Text(
+                    'Version installée : v${AppReleaseInfo.currentVersionName} (build ${AppReleaseInfo.currentVersionCode})',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () async {
+                    final update = await AppUpdateService.checkForUpdate();
+                    if (!context.mounted) return;
+                    if (update == null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Votre application est déjà à jour !'),
+                        ),
+                      );
+                      return;
+                    }
+                    await showDialog<void>(
+                      context: context,
+                      builder: (dialogCtx) => AlertDialog(
+                        title: Text(
+                          'Mise à jour v${update.latestVersionName} disponible',
+                        ),
+                        content: Text(
+                          update.notes.isNotEmpty
+                              ? update.notes
+                              : 'Une nouvelle version de SalonFidèle est prête. Vos données seront conservées.',
+                        ),
+                        actions: [
+                          if (!update.isMandatory)
+                            TextButton(
+                              onPressed: () => Navigator.of(dialogCtx).pop(),
+                              child: const Text('Plus tard'),
+                            ),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.of(dialogCtx).pop();
+                              AppUpdateService.openUpdateDownload(update);
+                            },
+                            icon: const Icon(Icons.download_rounded),
+                            label: const Text('Télécharger'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: const Text('À propos de l’application'),
+                  subtitle: const Text(
+                    'v${AppReleaseInfo.currentVersionName} • Développé par Jordan Noussi',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => LegalScreen(
+                        initialTab: LegalDocTab.about,
+                        supportWhatsApp: widget.controller.db.supportWhatsApp,
+                      ),
+                    ),
+                  ),
+                ),
+                const Divider(indent: 16, endIndent: 16),
+                ListTile(
+                  leading: const Icon(Icons.logout_rounded),
+                  title: const Text('Se déconnecter / Changer de rôle'),
+                  onTap: () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('Se déconnecter ?'),
+                        content: const Text(
+                          'Vos données locales et votre file de synchronisation hors-ligne sont conservées en sécurité.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(false),
+                            child: const Text('Annuler'),
+                          ),
+                          ElevatedButton(
+                            onPressed: () => Navigator.of(context).pop(true),
+                            child: const Text('Déconnexion'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed == true) {
+                      widget.controller.logout();
+                    }
+                  },
+                ),
+              ],
             ),
           ),
         ],

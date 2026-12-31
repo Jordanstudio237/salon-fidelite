@@ -18,11 +18,130 @@ class ClientsTab extends StatefulWidget {
 class _ClientsTabState extends State<ClientsTab> {
   final _searchCtrl = TextEditingController();
   String _query = '';
+  bool _onlyInactive = false;
+  bool _onlyRewardsReady = false;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _showPassCodeLookupSheet(BuildContext context) async {
+    final codeCtrl = TextEditingController();
+    final salon = widget.controller.activeSalon;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setModalState) {
+            final q = codeCtrl.text.trim().toLowerCase();
+            final matches = q.isEmpty
+                ? const <ClientProfile>[]
+                : salon.clients.where((c) {
+                    return c.memberCode.toLowerCase().contains(q) ||
+                        c.name.toLowerCase().contains(q) ||
+                        c.phoneFull.contains(q) ||
+                        c.phoneLast4.contains(q);
+                  }).toList();
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                4,
+                20,
+                MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Recherche rapide Pass VIP',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Saisissez le code affiché sur le téléphone du client (ex. SL-101) ou son téléphone.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: codeCtrl,
+                    autofocus: true,
+                    textCapitalization: TextCapitalization.characters,
+                    onChanged: (_) => setModalState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Code Pass VIP / Prénom / Tél.',
+                      prefixIcon: Icon(Icons.qr_code_scanner_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (q.isNotEmpty && matches.isEmpty) ...[
+                    const Text(
+                      'Aucun client trouvé avec ce code.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        _showNewClientSheet(context);
+                      },
+                      icon: const Icon(Icons.person_add_alt_1_rounded),
+                      label: const Text('Créer ce nouveau client'),
+                    ),
+                  ] else
+                    ...matches.take(5).map(
+                          (client) => ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              child: Text(
+                                client.name.isEmpty
+                                    ? '?'
+                                    : client.name[0].toUpperCase(),
+                              ),
+                            ),
+                            title: Text(
+                              client.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${client.memberCode} • ${client.pointsBalance} pts',
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () {
+                              Navigator.of(sheetCtx).pop();
+                              _searchCtrl.text = client.memberCode;
+                              setState(() {
+                                _query = client.memberCode;
+                                _onlyInactive = false;
+                                _onlyRewardsReady = false;
+                              });
+                            },
+                          ),
+                        ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    codeCtrl.dispose();
   }
 
   Future<void> _showSalonQrSheet(BuildContext context) async {
@@ -118,23 +237,144 @@ class _ClientsTabState extends State<ClientsTab> {
     );
   }
 
+  Future<ServiceItem?> _showQuickAddServiceDialog(BuildContext context) async {
+    final nameCtrl = TextEditingController();
+    final priceCtrl = TextEditingController();
+    final durationCtrl = TextEditingController(text: '30');
+    String? error;
+
+    final created = await showDialog<ServiceItem>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: const Text(
+                'Ajouter une prestation',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    autofocus: true,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      labelText: 'Nom de la prestation *',
+                      hintText: 'Ex. Tresse, Coupe VIP, Soin...',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          controller: priceCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Prix (FCFA) *',
+                            hintText: 'Ex. 3000',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: durationCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Durée (min)',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      error!,
+                      style: const TextStyle(
+                        color: AppColors.danger,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Annuler'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    final name = nameCtrl.text.trim();
+                    final price = int.tryParse(priceCtrl.text.trim());
+                    final duration =
+                        int.tryParse(durationCtrl.text.trim()) ?? 30;
+                    if (name.isEmpty) {
+                      setDialogState(
+                        () => error = 'Entrez le nom de la prestation.',
+                      );
+                      return;
+                    }
+                    if (price == null || price < 0) {
+                      setDialogState(
+                        () => error = 'Entrez un prix valide en FCFA.',
+                      );
+                      return;
+                    }
+                    widget.controller.upsertService(
+                      name: name,
+                      priceFcfa: price,
+                      durationMinutes: duration,
+                    );
+                    final added = widget.controller.activeSalon.services.last;
+                    Navigator.of(dialogContext).pop(added);
+                  },
+                  child: const Text('Ajouter'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    nameCtrl.dispose();
+    priceCtrl.dispose();
+    durationCtrl.dispose();
+    return created;
+  }
+
   Future<void> _showNewClientSheet(BuildContext context) async {
     final nameCtrl = TextEditingController();
     final nickCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
+    final parrainSearchCtrl = TextEditingController();
     String? referrerId;
+    String parrainQuery = '';
 
     final salon = widget.controller.activeSalon;
     final clients = salon.clients;
     final rules = salon.rules;
-    final services = salon.services;
+    var services = List<ServiceItem>.from(salon.services);
     var recordFirstVisitNow = services.isNotEmpty;
     ServiceItem? firstService = services.isNotEmpty ? services.first : null;
     final amountCtrl = TextEditingController(
       text: firstService != null ? '${firstService.priceFcfa}' : '0',
     );
-    var payment = PaymentMethod.especes;
+    final activePayments = salon.paymentSettings.activeMethods;
+    var payment = activePayments.first;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -214,26 +454,220 @@ class _ClientsTabState extends State<ClientsTab> {
                         labelText: 'Préférence coupe / soin (optionnel)',
                       ),
                     ),
-                    if (services.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Encaisser sa 1re visite maintenant',
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceWarm,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.group_add_outlined,
+                                size: 18,
+                                color: AppColors.textPrimary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Filleul de quelqu’un ? (optionnel)',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (clients.isEmpty)
+                            const Text(
+                              'Aucun autre client enregistré pour l’instant. Dès que vous aurez un 1er client, vous pourrez le choisir comme parrain ici.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                                height: 1.35,
+                              ),
+                            )
+                          else ...[
+                            TextField(
+                              controller: parrainSearchCtrl,
+                              onChanged: (v) =>
+                                  setModalState(() => parrainQuery = v.trim().toLowerCase()),
+                              decoration: InputDecoration(
+                                labelText: 'Rechercher le parrain (prénom ou code)',
+                                prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                                filled: true,
+                                fillColor: AppColors.surface,
+                                suffixIcon: parrainQuery.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        icon: const Icon(Icons.close_rounded, size: 18),
+                                        onPressed: () {
+                                          parrainSearchCtrl.clear();
+                                          setModalState(() => parrainQuery = '');
+                                        },
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Builder(
+                              builder: (_) {
+                                final matches = clients
+                                    .where((c) {
+                                      if (parrainQuery.isEmpty) return true;
+                                      return c.name
+                                              .toLowerCase()
+                                              .contains(parrainQuery) ||
+                                          c.memberCode
+                                              .toLowerCase()
+                                              .contains(parrainQuery);
+                                    })
+                                    .take(6)
+                                    .toList();
+                                if (matches.isEmpty) {
+                                  return const Text(
+                                    'Aucun parrain trouvé.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  );
+                                }
+                                return Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    ChoiceChip(
+                                      label: const Text('Aucun'),
+                                      selected: referrerId == null,
+                                      onSelected: (_) =>
+                                          setModalState(() => referrerId = null),
+                                    ),
+                                    ...matches.map(
+                                      (c) => ChoiceChip(
+                                        label: Text('${c.name} (${c.memberCode})'),
+                                        selected: referrerId == c.id,
+                                        onSelected: (_) => setModalState(
+                                          () => referrerId = c.id,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ],
+                          if (referrerId != null) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.successSoft,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.card_giftcard_rounded,
+                                    size: 16,
+                                    color: AppColors.success,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Bonus parrainage : +${rules.referralBonusReferrer} pts pour le parrain • +${rules.referralBonusNewClient} pts pour ce filleul.',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.success,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Encaisser sa 1ère visite maintenant',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                      value: recordFirstVisitNow,
+                      onChanged: (v) =>
+                          setModalState(() => recordFirstVisitNow = v),
+                    ),
+                    if (recordFirstVisitNow) ...[
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        const Text(
+                          'Prestation',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            fontSize: 14,
+                            fontSize: 13.5,
                           ),
                         ),
-                        value: recordFirstVisitNow,
-                        onChanged: (v) =>
-                            setModalState(() => recordFirstVisitNow = v),
-                      ),
-                      if (recordFirstVisitNow) ...[
+                        TextButton.icon(
+                          onPressed: () async {
+                            final added =
+                                await _showQuickAddServiceDialog(context);
+                            if (added != null) {
+                              setModalState(() {
+                                services = List<ServiceItem>.from(
+                                  widget.controller.activeSalon.services,
+                                );
+                                firstService = added;
+                                amountCtrl.text = '${added.priceFcfa}';
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.add_rounded, size: 17),
+                          label: const Text('Ajouter une prestation'),
+                        ),
+                      ],
+                    ),
+                      if (services.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.warningSoft,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Text(
+                            'Aucune prestation enregistrée. Appuyez sur « Ajouter une prestation » ci-dessus pour fixer son prix en FCFA.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.warning,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        )
+                      else ...[
                         DropdownButtonFormField<ServiceItem>(
                           initialValue: firstService,
                           decoration: const InputDecoration(
-                            labelText: 'Prestation',
+                            labelText: 'Prestation choisie',
                           ),
                           items: services
                               .map(
@@ -267,7 +701,7 @@ class _ClientsTabState extends State<ClientsTab> {
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
-                          children: PaymentMethod.values.map((m) {
+                          children: activePayments.map((m) {
                             return ChoiceChip(
                               label: Text(m.label),
                               selected: payment == m,
@@ -278,39 +712,21 @@ class _ClientsTabState extends State<ClientsTab> {
                         ),
                       ],
                     ],
-                    if (clients.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String?>(
-                        initialValue: referrerId,
-                        decoration: InputDecoration(
-                          labelText:
-                              'Amené par (parrainage +${rules.referralBonusReferrer} / +${rules.referralBonusNewClient} pts)',
-                          prefixIcon: const Icon(Icons.group_add_outlined),
-                        ),
-                        items: [
-                          const DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('Aucun parrain'),
-                          ),
-                          ...clients.map(
-                            (c) => DropdownMenuItem<String?>(
-                              value: c.id,
-                              child: Text(
-                                '${c.name} (${c.memberCode})',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                        onChanged: (v) => setModalState(() => referrerId = v),
-                      ),
-                    ],
                     const SizedBox(height: 18),
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
                         onPressed: () {
-                          if (nameCtrl.text.trim().isEmpty) return;
+                          if (nameCtrl.text.trim().isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Veuillez entrer au moins le nom ou prénom du client.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
                           final created = widget.controller.addClient(
                             name: nameCtrl.text,
                             nickname: nickCtrl.text,
@@ -343,7 +759,7 @@ class _ClientsTabState extends State<ClientsTab> {
                         },
                         icon: const Icon(Icons.check_rounded),
                         label: Text(
-                          recordFirstVisitNow
+                          recordFirstVisitNow && firstService != null
                               ? 'Enregistrer client & encaisser'
                               : 'Créer la fiche',
                         ),
@@ -362,20 +778,16 @@ class _ClientsTabState extends State<ClientsTab> {
     nickCtrl.dispose();
     phoneCtrl.dispose();
     noteCtrl.dispose();
+    parrainSearchCtrl.dispose();
     amountCtrl.dispose();
   }
 
   Future<void> _showQuickWalkInSheet(BuildContext context) async {
-    final services = widget.controller.activeSalon.services;
-    if (services.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ajoutez d’abord une prestation dans Tarifs.')),
-      );
-      return;
-    }
-
-    var selectedService = services.first;
-    var payment = PaymentMethod.especes;
+    var services = List<ServiceItem>.from(widget.controller.activeSalon.services);
+    ServiceItem? selectedService = services.isNotEmpty ? services.first : null;
+    final activePayments =
+        widget.controller.activeSalon.paymentSettings.activeMethods;
+    var payment = activePayments.first;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -406,62 +818,116 @@ class _ClientsTabState extends State<ClientsTab> {
                       color: AppColors.textSecondary,
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<ServiceItem>(
-                    initialValue: selectedService,
-                    decoration: const InputDecoration(labelText: 'Prestation'),
-                    items: services
-                        .map(
-                          (s) => DropdownMenuItem(
-                            value: s,
-                            child: Text(
-                              '${s.name} • ${formatFcfa(s.priceFcfa)}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setModalState(() => selectedService = v);
-                    },
-                  ),
                   const SizedBox(height: 14),
-                  const Text(
-                    'Mode de paiement',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Prestation',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final added =
+                              await _showQuickAddServiceDialog(context);
+                          if (added != null) {
+                            setModalState(() {
+                              services = List<ServiceItem>.from(
+                                widget.controller.activeSalon.services,
+                              );
+                              selectedService = added;
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 17),
+                        label: const Text('Ajouter une prestation'),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: PaymentMethod.values.map((m) {
-                      return ChoiceChip(
-                        label: Text(m.label),
-                        selected: payment == m,
-                        onSelected: (_) => setModalState(() => payment = m),
-                      );
-                    }).toList(),
-                  ),
+                  if (services.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.warningSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Text(
+                        'Aucune prestation enregistrée. Appuyez sur « Ajouter une prestation » ci-dessus.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.warning,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    )
+                  else ...[
+                    DropdownButtonFormField<ServiceItem>(
+                      initialValue: selectedService,
+                      decoration: const InputDecoration(
+                        labelText: 'Prestation choisie',
+                      ),
+                      items: services
+                          .map(
+                            (s) => DropdownMenuItem(
+                              value: s,
+                              child: Text(
+                                '${s.name} • ${formatFcfa(s.priceFcfa)}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setModalState(() => selectedService = v);
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Mode de paiement',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: activePayments.map((m) {
+                        return ChoiceChip(
+                          label: Text(m.label),
+                          selected: payment == m,
+                          onSelected: (_) => setModalState(() => payment = m),
+                        );
+                      }).toList(),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
-                      onPressed: () {
-                        widget.controller.recordQuickWalkInSale(
-                          service: selectedService,
-                          paymentMethod: payment,
-                        );
-                        Navigator.of(context).pop();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Encaissé : ${formatFcfa(selectedService.priceFcfa)} (${payment.label})',
-                            ),
-                          ),
-                        );
-                      },
+                      onPressed: selectedService == null
+                          ? null
+                          : () {
+                              final service = selectedService!;
+                              widget.controller.recordQuickWalkInSale(
+                                service: service,
+                                paymentMethod: payment,
+                              );
+                              Navigator.of(context).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Encaissé : ${formatFcfa(service.priceFcfa)} (${payment.label})',
+                                  ),
+                                ),
+                              );
+                            },
                       icon: const Icon(Icons.payments_outlined),
                       label: Text(
-                        'Encaisser ${formatFcfa(selectedService.priceFcfa)}',
+                        selectedService == null
+                            ? 'Encaisser'
+                            : 'Encaisser ${formatFcfa(selectedService!.priceFcfa)}',
                       ),
                     ),
                   ),
@@ -480,29 +946,23 @@ class _ClientsTabState extends State<ClientsTab> {
     String? preselectedFamilyMemberId,
   }) async {
     final salon = widget.controller.activeSalon;
-    if (salon.services.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ajoutez d’abord une prestation dans Tarifs.'),
-        ),
-      );
-      return;
-    }
-
+    var services = List<ServiceItem>.from(salon.services);
     final lastSale = widget.controller.lastSaleForClient(client.id);
-    var selectedService = salon.services.first;
-    if (lastSale != null) {
-      for (final s in salon.services) {
+    ServiceItem? selectedService = services.isNotEmpty ? services.first : null;
+    if (lastSale != null && services.isNotEmpty) {
+      for (final s in services) {
         if (lastSale.serviceName.startsWith(s.name)) {
           selectedService = s;
           break;
         }
       }
     }
-    final usualAmount = lastSale?.amountFcfa ?? selectedService.priceFcfa;
+    final usualAmount =
+        lastSale?.amountFcfa ?? selectedService?.priceFcfa ?? 0;
     final amountCtrl = TextEditingController(text: '$usualAmount');
     var discountPercent = 0;
-    var payment = PaymentMethod.especes;
+    final activePayments = salon.paymentSettings.activeMethods;
+    var payment = activePayments.first;
     String? selectedFamilyId = preselectedFamilyMemberId;
     var useFreeReward = false;
 
@@ -590,34 +1050,87 @@ class _ClientsTabState extends State<ClientsTab> {
                       ),
                       const SizedBox(height: 14),
                     ],
-                    DropdownButtonFormField<ServiceItem>(
-                      initialValue: selectedService,
-                      decoration: const InputDecoration(labelText: 'Prestation'),
-                      items: salon.services
-                          .map(
-                            (s) => DropdownMenuItem(
-                              value: s,
-                              child: Text(
-                                '${s.name} • ${formatFcfa(s.priceFcfa)}',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) {
-                          setModalState(() {
-                            selectedService = v;
-                            amountCtrl.text = '${v.priceFcfa}';
-                          });
-                        }
-                      },
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        const Text(
+                          'Prestation',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () async {
+                            final added =
+                                await _showQuickAddServiceDialog(context);
+                            if (added != null) {
+                              setModalState(() {
+                                services = List<ServiceItem>.from(
+                                  widget.controller.activeSalon.services,
+                                );
+                                selectedService = added;
+                                amountCtrl.text = '${added.priceFcfa}';
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.add_rounded, size: 17),
+                          label: const Text('Ajouter une prestation'),
+                        ),
+                      ],
                     ),
-                    if (!useFreeReward) ...[
+                    if (services.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.warningSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Text(
+                          'Aucune prestation enregistrée. Appuyez sur « Ajouter une prestation » ci-dessus.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.warning,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      )
+                    else
+                      DropdownButtonFormField<ServiceItem>(
+                        initialValue: selectedService,
+                        decoration: const InputDecoration(
+                          labelText: 'Prestation choisie',
+                        ),
+                        items: services
+                            .map(
+                              (s) => DropdownMenuItem(
+                                value: s,
+                                child: Text(
+                                  '${s.name} • ${formatFcfa(s.priceFcfa)}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            setModalState(() {
+                              selectedService = v;
+                              amountCtrl.text = '${v.priceFcfa}';
+                            });
+                          }
+                        },
+                      ),
+                    if (!useFreeReward && selectedService != null) ...[
                       const SizedBox(height: 10),
                       TextField(
                         controller: amountCtrl,
                         keyboardType: TextInputType.number,
+                        onChanged: (_) => setModalState(() {}),
                         decoration: InputDecoration(
                           labelText: lastSale != null
                               ? 'Montant payé (habitude : ${formatFcfa(lastSale.amountFcfa)})'
@@ -663,7 +1176,7 @@ class _ClientsTabState extends State<ClientsTab> {
                             setModalState(() => useFreeReward = v),
                       ),
                     ],
-                    if (!useFreeReward) ...[
+                    if (!useFreeReward && selectedService != null) ...[
                       const SizedBox(height: 12),
                       const Text(
                         'Mode de paiement',
@@ -675,7 +1188,7 @@ class _ClientsTabState extends State<ClientsTab> {
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
-                        children: PaymentMethod.values.map((m) {
+                        children: activePayments.map((m) {
                           return ChoiceChip(
                             label: Text(m.label),
                             selected: payment == m,
@@ -689,37 +1202,44 @@ class _ClientsTabState extends State<ClientsTab> {
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: () {
-                          final basePaid =
-                              int.tryParse(amountCtrl.text.trim()) ??
-                              selectedService.priceFcfa;
-                          final res = widget.controller.recordClientVisit(
-                            clientId: client.id,
-                            service: selectedService,
-                            paymentMethod: payment,
-                            familyMemberId: selectedFamilyId,
-                            useFreeReward: useFreeReward,
-                            customAmountFcfa: basePaid,
-                            discountPercent: useFreeReward ? 0 : discountPercent,
-                          );
-                          Navigator.of(context).pop();
-                          final who = res.familyMemberName ?? res.clientName;
-                          final msg = useFreeReward
-                              ? 'Prestation offerte validée pour $who !'
-                              : res.unlockedFreeService
-                              ? 'Félicitations $who ! +${res.pointsEarned} pts • 1 prestation GRATUITE débloquée !'
-                              : res.isFirstVisit
-                              ? 'Félicitations pour votre 1re visite $who ! +${res.pointsEarned} pts.'
-                              : 'Visite enregistrée pour $who (+${res.pointsEarned} pts).';
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text(msg)));
-                        },
+                        onPressed: selectedService == null
+                            ? null
+                            : () {
+                                final service = selectedService!;
+                                final basePaid =
+                                    int.tryParse(amountCtrl.text.trim()) ??
+                                    service.priceFcfa;
+                                final res = widget.controller.recordClientVisit(
+                                  clientId: client.id,
+                                  service: service,
+                                  paymentMethod: payment,
+                                  familyMemberId: selectedFamilyId,
+                                  useFreeReward: useFreeReward,
+                                  customAmountFcfa: basePaid,
+                                  discountPercent:
+                                      useFreeReward ? 0 : discountPercent,
+                                );
+                                Navigator.of(context).pop();
+                                final who =
+                                    res.familyMemberName ?? res.clientName;
+                                final msg = useFreeReward
+                                    ? 'Prestation offerte validée pour $who !'
+                                    : res.unlockedFreeService
+                                    ? 'Félicitations $who ! +${res.pointsEarned} pts • 1 prestation GRATUITE débloquée !'
+                                    : res.isFirstVisit
+                                    ? 'Félicitations pour votre 1ère visite $who ! +${res.pointsEarned} pts.'
+                                    : 'Visite enregistrée pour $who (+${res.pointsEarned} pts).';
+                                ScaffoldMessenger.of(
+                                  context,
+                                ).showSnackBar(SnackBar(content: Text(msg)));
+                              },
                         icon: const Icon(Icons.verified_rounded),
                         label: Text(
-                          useFreeReward
+                          selectedService == null
+                              ? 'Valider'
+                              : useFreeReward
                               ? 'Valider (OFFERT)'
-                              : 'Valider (+1 visite • ${formatFcfa(((int.tryParse(amountCtrl.text.trim()) ?? selectedService.priceFcfa) * (100 - discountPercent) / 100).round())})',
+                              : 'Valider (+1 visite • ${formatFcfa(((int.tryParse(amountCtrl.text.trim()) ?? selectedService!.priceFcfa) * (100 - discountPercent) / 100).round())})',
                         ),
                       ),
                     ),
@@ -935,6 +1455,106 @@ class _ClientsTabState extends State<ClientsTab> {
                       ),
                     const SizedBox(height: 16),
                     const Text(
+                      '5 dernières visites',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Builder(
+                      builder: (_) {
+                        final recent = widget.controller
+                            .recentSalesForClient(client.id, limit: 5);
+                        if (recent.isEmpty) {
+                          return const Text(
+                            'Aucune visite encaissée pour le moment.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textSecondary,
+                            ),
+                          );
+                        }
+                        final now = DateTime.now();
+                        return Column(
+                          children: recent.map((sale) {
+                            final isToday = sale.createdAt.year == now.year &&
+                                sale.createdAt.month == now.month &&
+                                sale.createdAt.day == now.day;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Card(
+                                child: ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    sale.serviceName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '${formatDateTimeShort(sale.createdAt)} • ${formatFcfa(sale.amountFcfa)}'
+                                    '${sale.familyMemberName != null ? ' • ${sale.familyMemberName}' : ''}',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  trailing: isToday
+                                      ? TextButton(
+                                          onPressed: () async {
+                                            final ok = await showDialog<bool>(
+                                              context: context,
+                                              builder: (ctx) => AlertDialog(
+                                                title: const Text(
+                                                  'Annuler cette saisie ?',
+                                                ),
+                                                content: Text(
+                                                  'La visite « ${sale.serviceName} » (${formatFcfa(sale.amountFcfa)}) sera retirée de la caisse et les points seront ajustés.',
+                                                ),
+                                                actions: [
+                                                  TextButton(
+                                                    onPressed: () =>
+                                                        Navigator.of(ctx)
+                                                            .pop(false),
+                                                    child: const Text('Non'),
+                                                  ),
+                                                  ElevatedButton(
+                                                    onPressed: () =>
+                                                        Navigator.of(ctx)
+                                                            .pop(true),
+                                                    style: ElevatedButton
+                                                        .styleFrom(
+                                                      backgroundColor:
+                                                          AppColors.danger,
+                                                    ),
+                                                    child:
+                                                        const Text('Annuler'),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                            if (ok == true) {
+                                              widget.controller
+                                                  .cancelSaleToday(sale.id);
+                                            }
+                                          },
+                                          child: const Text(
+                                            'Annuler',
+                                            style: TextStyle(
+                                              color: AppColors.danger,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
                       'QR Code membre (optionnel)',
                       style: TextStyle(
                         fontSize: 14,
@@ -955,14 +1575,19 @@ class _ClientsTabState extends State<ClientsTab> {
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: () async {
-                              final msg =
-                                  'Félicitations ${client.name} ! Chez ${salon.name}, vous avez ${client.pointsBalance} pts et ${client.freeRewardsReady} prestation(s) offerte(s). Code membre : ${client.memberCode}.';
+                              final inactive = widget.controller
+                                  .isClientInactive(client);
+                              final msg = inactive
+                                  ? 'Bonjour ${client.name}, vous nous manquez chez ${salon.name} ! Revenez profiter de vos ${client.pointsBalance} pts fidélité (code ${client.memberCode}).'
+                                  : 'Félicitations ${client.name} ! Chez ${salon.name}, vous avez ${client.pointsBalance} pts et ${client.freeRewardsReady} prestation(s) offerte(s). Code membre : ${client.memberCode}.';
                               await Clipboard.setData(ClipboardData(text: msg));
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
+                                  SnackBar(
                                     content: Text(
-                                      'Message WhatsApp copié — collez-le dans la conversation du client !',
+                                      inactive
+                                          ? 'Message de relance WhatsApp copié !'
+                                          : 'Message WhatsApp copié — collez-le dans la conversation du client !',
                                     ),
                                   ),
                                 );
@@ -1052,13 +1677,28 @@ class _ClientsTabState extends State<ClientsTab> {
   Widget build(BuildContext context) {
     final salon = widget.controller.activeSalon;
     final rules = salon.rules;
-    final clients = widget.controller.searchClients(_query);
+    final inactiveCount = widget.controller.inactiveClientsCount();
+    final rewardsReadyCount =
+        salon.clients.where((c) => c.freeRewardsReady > 0).length;
+    final rawClients = widget.controller.searchClients(_query);
+    final clients = _onlyRewardsReady
+        ? rawClients.where((c) => c.freeRewardsReady > 0).toList()
+        : (_onlyInactive
+            ? rawClients
+                .where((c) => widget.controller.isClientInactive(c))
+                .toList()
+            : rawClients);
     final brandColor = Color(salon.brandColorValue);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(salon.name),
         actions: [
+          IconButton(
+            onPressed: () => _showPassCodeLookupSheet(context),
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+            tooltip: 'Rechercher un code Pass VIP (SL-...)',
+          ),
           IconButton(
             onPressed: () => _showSalonQrSheet(context),
             icon: const Icon(Icons.qr_code_2_rounded),
@@ -1083,12 +1723,12 @@ class _ClientsTabState extends State<ClientsTab> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
             child: TextField(
               controller: _searchCtrl,
               onChanged: (v) => setState(() => _query = v),
               decoration: InputDecoration(
-                hintText: 'Tapez la 1re lettre du prénom ou numéro...',
+                hintText: 'Rechercher prénom ou tél.',
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: _query.isEmpty
                     ? null
@@ -1102,15 +1742,157 @@ class _ClientsTabState extends State<ClientsTab> {
               ),
             ),
           ),
+          if (salon.clients.isNotEmpty &&
+              (rewardsReadyCount > 0 || inactiveCount > 0))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceWarm,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.notifications_active_outlined,
+                      size: 18,
+                      color: brandColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        rewardsReadyCount > 0
+                            ? '$rewardsReadyCount client(s) avec un cadeau prêt'
+                            : '$inactiveCount client(s) à relancer (+30 jours)',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        if (rewardsReadyCount > 0) {
+                          _onlyRewardsReady = true;
+                          _onlyInactive = false;
+                        } else {
+                          _onlyInactive = true;
+                          _onlyRewardsReady = false;
+                        }
+                      }),
+                      child: const Text('Voir'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (salon.clients.isNotEmpty)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: Text('Tous (${salon.clients.length})'),
+                    selected: !_onlyInactive && !_onlyRewardsReady,
+                    onSelected: (_) => setState(() {
+                      _onlyInactive = false;
+                      _onlyRewardsReady = false;
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('Cadeau prêt ($rewardsReadyCount)'),
+                    selected: _onlyRewardsReady,
+                    onSelected: (_) => setState(() {
+                      _onlyRewardsReady = true;
+                      _onlyInactive = false;
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('À relancer +30j ($inactiveCount)'),
+                    selected: _onlyInactive,
+                    onSelected: (_) => setState(() {
+                      _onlyInactive = true;
+                      _onlyRewardsReady = false;
+                    }),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: clients.isEmpty
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'Aucun client trouvé. Créez une fiche en 2 secondes ou utilisez « Passage ».',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textSecondary),
+                ? Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(22),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: brandColor.withValues(alpha: 0.1),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  Icons.group_add_rounded,
+                                  size: 32,
+                                  color: brandColor,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                _query.isEmpty
+                                    ? 'Lancez votre fidélité !'
+                                    : 'Aucun résultat pour « $_query »',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _query.isEmpty
+                                    ? 'Ajoutez votre 1er client en 2 secondes (même sans téléphone) ou montrez le QR code du salon.'
+                                    : 'Vérifiez l’orthographe ou ajoutez directement ce client.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.textSecondary,
+                                  height: 1.4,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  onPressed: () => _showNewClientSheet(context),
+                                  icon: const Icon(Icons.add_rounded),
+                                  label: const Text('Ajouter un client'),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => _showSalonQrSheet(context),
+                                  icon: const Icon(Icons.qr_code_2_rounded),
+                                  label: const Text('Afficher le QR Code'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   )

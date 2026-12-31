@@ -21,14 +21,14 @@ rules_version = '2';
 // Document ID: {salonId}
 // Fields:
 //   - id: string (optional, 1..128, must match salonId if present)
-//   - name: string (required, 1..120) - Super Admin controlled
-//   - city: string (required, 1..80) - Super Admin controlled
-//   - sector: string (required, enum: coiffure|barbier|beaute|soins|onglerie|mixte) - Super Admin controlled
-//   - brandColorValue: int (required, 0..4294967295) - Super Admin controlled
-//   - logoKey: string (required, 1..50) - Super Admin controlled
-//   - isActive: bool (required) - Super Admin controlled
-//   - managerUid: string (required, 1..128) - Super Admin controlled
-//   - adminNote: string (optional, 0..1000) - Super Admin controlled
+//   - name: string (required, 1..120) - Manager (when active) or Super Admin
+//   - city: string (required, 1..80) - Manager (when active) or Super Admin
+//   - sector: string (required, enum: coiffure|barbier|beaute|soins|onglerie|mixte) - Manager (when active) or Super Admin
+//   - brandColorValue: int (required, 0..4294967295) - Manager (when active) or Super Admin
+//   - logoKey: string (required, 1..50) - Manager (when active) or Super Admin
+//   - isActive: bool (required) - Super Admin controlled (must be true on self-service create)
+//   - managerUid: string (required, 1..128) - Super Admin controlled (must match auth.uid on self-service create)
+//   - adminNote: string (optional, 0..1000) - Super Admin controlled (must be absent or empty on self-service create)
 //   - rules: map (required, strict keys: mode, pointsPerVisit, pointsRewardThreshold,
 //            visitsForFreeService, referralBonusReferrer, referralBonusNewClient,
 //            familySharedPoints) - Manager (when active) or Super Admin
@@ -39,7 +39,7 @@ rules_version = '2';
 //
 // Document: salons/{salonId}/public/branding
 // Publicly readable non-PII branding snapshot for web_qr/index.html.
-// Writable ONLY by Super Admin.
+// Writable by Super Admin or the active manager of that salon.
 // Fields:
 //   - name: string (required, 1..120)
 //   - city: string (optional, 1..80)
@@ -93,6 +93,21 @@ rules_version = '2';
 //   - title: string (required, 1..150)
 //   - category: string (required, 1..80)
 //   - amountFcfa: int (required, 1..100000000)
+//   - createdAt: timestamp or ISO-8601 string (required)
+//
+// Collection: salons/{salonId}/notifications
+// Document ID: {notifId}
+// Push notification queue; immutable for managers, update/delete Super Admin only.
+// Fields:
+//   - id: string (optional, 1..128, must match notifId)
+//   - title: string (required, 1..150)
+//   - body: string (required, 1..500)
+//   - salonId: string (required, 1..128, must match path salonId)
+//   - salonName: string (optional, 1..120)
+//   - clientId: string or null (optional, 0..128)
+//   - memberCode: string or null (optional, 0..40)
+//   - pointsEarned: int (optional, 0..1000000)
+//   - status: string (required, enum: pending|sent|failed|queued|read)
 //   - createdAt: timestamp or ISO-8601 string (required)
 //
 // ===============================================================
@@ -176,6 +191,14 @@ service cloud.firestore {
       return !(field in data) || isValidNonNegInt(data[field], maxVal);
     }
 
+    function isValidOptionalCoordinate(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             ((data[field] is float || data[field] is int) &&
+              data[field] >= minVal &&
+              data[field] <= maxVal);
+    }
+
     function isValidDateString(dateStr) {
       return dateStr is string &&
              dateStr.size() <= 40 &&
@@ -250,6 +273,8 @@ service cloud.firestore {
         'id',
         'name',
         'city',
+        'latitude',
+        'longitude',
         'sector',
         'brandColorValue',
         'logoKey',
@@ -267,6 +292,8 @@ service cloud.firestore {
              isValidIdField(data, salonId) &&
              isValidString(data.name, 1, 120) &&
              isValidString(data.city, 1, 80) &&
+             isValidOptionalCoordinate(data, 'latitude', -90, 90) &&
+             isValidOptionalCoordinate(data, 'longitude', -180, 180) &&
              isValidSector(data.sector) &&
              isValidNonNegInt(data.brandColorValue, 4294967295) &&
              isValidString(data.logoKey, 1, 50) &&
@@ -282,8 +309,26 @@ service cloud.firestore {
 
     function isValidManagerSalonUpdate() {
       return request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['rules', 'services', 'nextMemberNumber']) &&
+               .hasOnly([
+                 'rules',
+                 'services',
+                 'nextMemberNumber',
+                 'name',
+                 'city',
+                 'latitude',
+                 'longitude',
+                 'sector',
+                 'brandColorValue',
+                 'logoKey'
+               ]) &&
              request.resource.data.nextMemberNumber >= resource.data.nextMemberNumber;
+    }
+
+    function isValidSelfRegisteredSalon(data) {
+      return isAuthenticated() &&
+             data.managerUid == request.auth.uid &&
+             data.isActive == true &&
+             (!('adminNote' in data) || data.adminNote == '');
     }
 
     function isValidPublicBranding(data) {
@@ -297,6 +342,8 @@ service cloud.firestore {
       let allowed = [
         'name',
         'city',
+        'latitude',
+        'longitude',
         'sector',
         'brandColorValue',
         'logoKey',
@@ -308,6 +355,8 @@ service cloud.firestore {
              hasOnlyAllowedFields(data, allowed) &&
              isValidString(data.name, 1, 120) &&
              isValidOptionalString(data, 'city', 1, 80) &&
+             isValidOptionalCoordinate(data, 'latitude', -90, 90) &&
+             isValidOptionalCoordinate(data, 'longitude', -180, 180) &&
              isValidSector(data.sector) &&
              isValidNonNegInt(data.brandColorValue, 4294967295) &&
              isValidOptionalString(data, 'logoKey', 1, 50) &&
@@ -383,7 +432,8 @@ service cloud.firestore {
         'pointsEarned',
         'paymentMethod',
         'createdAt',
-        'isRewardUsed'
+        'isRewardUsed',
+        'staffName'
       ];
       return hasRequiredFields(data, required) &&
              hasOnlyAllowedFields(data, allowed) &&
@@ -396,7 +446,8 @@ service cloud.firestore {
              isValidNonNegInt(data.pointsEarned, 1000000) &&
              isValidPaymentMethod(data.paymentMethod) &&
              isValidTimestampOrDateString(data.createdAt) &&
-             (!('isRewardUsed' in data) || data.isRewardUsed is bool);
+             (!('isRewardUsed' in data) || data.isRewardUsed is bool) &&
+             isValidOptionalString(data, 'staffName', 0, 80);
     }
 
     function isValidExpense(data, expenseId) {
@@ -422,6 +473,41 @@ service cloud.firestore {
              isValidTimestampOrDateString(data.createdAt);
     }
 
+    function isValidNotification(data, notifId, pathSalonId) {
+      let required = [
+        'title',
+        'body',
+        'salonId',
+        'status',
+        'createdAt'
+      ];
+      let allowed = [
+        'id',
+        'title',
+        'body',
+        'salonId',
+        'salonName',
+        'clientId',
+        'memberCode',
+        'pointsEarned',
+        'status',
+        'createdAt'
+      ];
+      return hasRequiredFields(data, required) &&
+             hasOnlyAllowedFields(data, allowed) &&
+             isValidIdField(data, notifId) &&
+             isValidString(data.title, 1, 150) &&
+             isValidString(data.body, 1, 500) &&
+             isValidString(data.salonId, 1, 128) &&
+             data.salonId == pathSalonId &&
+             isValidOptionalString(data, 'salonName', 1, 120) &&
+             isValidOptionalNullableString(data, 'clientId', 0, 128) &&
+             isValidOptionalNullableString(data, 'memberCode', 0, 40) &&
+             isValidOptionalNonNegInt(data, 'pointsEarned', 1000000) &&
+             data.status in ['pending', 'sent', 'failed', 'queued', 'read'] &&
+             isValidTimestampOrDateString(data.createdAt);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -430,12 +516,15 @@ service cloud.firestore {
       // Super Admin or the assigned salon manager may read the salon document.
       allow read: if isSuperAdmin() || isDocManager();
 
-      // Only Super Admin may provision or delete salon tenants.
-      allow create: if isSuperAdmin() &&
-                       isValidSalon(request.resource.data, salonId);
+      // Super Admin may create any valid salon tenant.
+      // Newly registered authenticated managers may self-create their own active salon doc.
+      allow create: if isValidSalon(request.resource.data, salonId) &&
+                       (isSuperAdmin() ||
+                        isValidSelfRegisteredSalon(request.resource.data));
 
       // Super Admin may update any valid field.
-      // An active salon manager may update ONLY rules, services, and nextMemberNumber.
+      // An active salon manager may update ONLY safe operational/branding fields.
+      // isActive, managerUid, and adminNote remain exclusively Super Admin controlled.
       allow update: if isValidSalon(request.resource.data, salonId) &&
                        (isSuperAdmin() ||
                         (isDocActiveManager() && isValidManagerSalonUpdate()));
@@ -445,7 +534,7 @@ service cloud.firestore {
       // Public non-PII branding snapshot consumed by web_qr/index.html without login.
       match /public/branding {
         allow read: if true;
-        allow create, update: if isSuperAdmin() &&
+        allow create, update: if (isSuperAdmin() || isActiveManager(salonId)) &&
                                  isValidPublicBranding(request.resource.data);
         allow delete: if isSuperAdmin();
       }
@@ -478,6 +567,20 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if canAccessSalonSubcollection(salonId);
       }
+
+      // Push notification queue; immutable for managers, update/delete Super Admin only.
+      match /notifications/{notifId} {
+        allow read: if canAccessSalonSubcollection(salonId);
+        allow create: if canAccessSalonSubcollection(salonId) &&
+                         isValidNotification(request.resource.data, notifId, salonId);
+        allow update, delete: if isSuperAdmin();
+      }
+    }
+
+    // Public non-sensitive app release metadata for in-app update prompts.
+    match /app_config/release {
+      allow read: if true;
+      allow write: if isSuperAdmin();
     }
 
     // Default deny everything else.

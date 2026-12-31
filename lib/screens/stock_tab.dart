@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/salon_models.dart';
@@ -165,7 +166,9 @@ class StockTab extends StatelessWidget {
   }) async {
     final qtyCtrl = TextEditingController(text: '1');
     var syncCashbox = isEntry ? item.buyPriceFcfa > 0 : item.sellPriceFcfa > 0;
-    var payment = PaymentMethod.especes;
+    final activePayments =
+        controller.activeSalon.paymentSettings.activeMethods;
+    var payment = activePayments.first;
 
     await showDialog<void>(
       context: context,
@@ -218,7 +221,7 @@ class StockTab extends StatelessWidget {
                   if (syncCashbox)
                     Wrap(
                       spacing: 6,
-                      children: PaymentMethod.values.map((m) {
+                      children: activePayments.map((m) {
                         return ChoiceChip(
                           label: Text(
                             m.label,
@@ -267,7 +270,28 @@ class StockTab extends StatelessWidget {
     final lowCount = salon.lowStockCount;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Stock simple')),
+      appBar: AppBar(
+        title: const Text('Stock simple'),
+        actions: [
+          IconButton(
+            tooltip: 'Copier export CSV du stock (Excel)',
+            onPressed: () async {
+              final csv = controller.buildStockCsv();
+              await Clipboard.setData(ClipboardData(text: csv));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Export CSV du stock copié ! Collez-le dans Excel.',
+                    ),
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.download_rounded),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showStockEditor(context),
         icon: const Icon(Icons.add_box_outlined),
@@ -439,11 +463,37 @@ class StockTab extends StatelessWidget {
                               ),
                             ),
                             PopupMenuButton<String>(
-                              onSelected: (v) {
+                              onSelected: (v) async {
                                 if (v == 'edit') {
                                   _showStockEditor(context, existing: item);
                                 } else if (v == 'delete') {
-                                  controller.deleteStockItem(item.id);
+                                  final confirmed = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: const Text('Supprimer le produit ?'),
+                                      content: Text(
+                                        'Voulez-vous vraiment retirer « ${item.name} » du stock ?',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(false),
+                                          child: const Text('Annuler'),
+                                        ),
+                                        ElevatedButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(true),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: AppColors.danger,
+                                          ),
+                                          child: const Text('Supprimer'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed == true) {
+                                    controller.deleteStockItem(item.id);
+                                  }
                                 }
                               },
                               itemBuilder: (context) => const [

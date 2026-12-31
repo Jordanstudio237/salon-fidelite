@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../widgets/salon_logo_badge.dart';
+import '../widgets/typewriter_text.dart';
 
 Future<void> showSalonWelcomeGuide(
   BuildContext context, {
@@ -57,9 +58,12 @@ Future<void> showSalonWelcomeGuide(
                   borderRadius: 18,
                 ),
                 const SizedBox(height: 14),
-                Text(
+                TypewriterText(
                   'Bienvenue dans votre nouveau salon « $salonName » !',
                   textAlign: TextAlign.center,
+                  msPerWord: 230,
+                  initialDelayMs: 280,
+                  cursorColor: brandColor,
                   style: const TextStyle(
                     fontSize: 18.5,
                     fontWeight: FontWeight.w800,

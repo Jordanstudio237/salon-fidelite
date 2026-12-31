@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "596676327969",
+    "project_id": "salon-a1ff9",
+    "storage_bucket": "salon-a1ff9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:596676327969:android:22ba3e6e267c3b4e4b0160",
+        "android_client_info": {
+          "package_name": "com.latelier.salon_fidelite"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "596676327969-0p9fpn42ufp29p6q49c4aq1sa5uc0e8g.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDZ0gzjuL-z9gz0E6r6qI8c5hY88OKjZ4g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "596676327969-0p9fpn42ufp29p6q49c4aq1sa5uc0e8g.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

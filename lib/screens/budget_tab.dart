@@ -1,6 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/salon_models.dart';
+import '../services/brand_helpers.dart';
 import '../state/app_controller.dart';
 import '../theme/dynamic_theme.dart';
 
@@ -113,14 +115,55 @@ class _BudgetTabState extends State<BudgetTab> {
     final summary = widget.controller.summaryForPeriod(_period);
     final sales = widget.controller.salesForPeriod(_period);
     final expenses = widget.controller.expensesForPeriod(_period);
-    final brandColor = Color(widget.controller.activeSalon.brandColorValue);
+    final salon = widget.controller.activeSalon;
+    final payments = salon.paymentSettings;
+    final brandColor = Color(salon.brandColorValue);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Caisse & Budget'),
         actions: [
+          IconButton(
+            tooltip: 'Copier export CSV (Excel)',
+            onPressed: () async {
+              final csv = widget.controller.buildCashboxCsv(_period);
+              await Clipboard.setData(ClipboardData(text: csv));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Export CSV copié ! Collez-le dans Excel ou Google Sheets.',
+                    ),
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.download_rounded),
+          ),
+          IconButton(
+            tooltip: 'Envoyer le bilan sur WhatsApp',
+            onPressed: () async {
+              final report = widget.controller.buildDailyReportText(_period);
+              final opened = await openSupportWhatsApp(
+                message: report,
+                phoneRaw: salon.managerPhone.isNotEmpty
+                    ? salon.managerPhone
+                    : widget.controller.db.supportWhatsApp,
+              );
+              if (!opened && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Bilan copié ! Collez-le sur WhatsApp.',
+                    ),
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.chat_outlined),
+          ),
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 8),
             child: TextButton.icon(
               onPressed: () => _showAddExpenseSheet(context),
               icon: const Icon(Icons.add_rounded),
@@ -132,15 +175,20 @@ class _BudgetTabState extends State<BudgetTab> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
-          Wrap(
-            spacing: 8,
-            children: BudgetPeriod.values.map((p) {
-              return ChoiceChip(
-                label: Text(p.label),
-                selected: _period == p,
-                onSelected: (_) => setState(() => _period = p),
-              );
-            }).toList(),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: BudgetPeriod.values.map((p) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(p.label),
+                    selected: _period == p,
+                    onSelected: (_) => setState(() => _period = p),
+                  ),
+                );
+              }).toList(),
+            ),
           ),
           const SizedBox(height: 14),
           Container(
@@ -213,16 +261,82 @@ class _BudgetTabState extends State<BudgetTab> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
+              child: Wrap(
+                alignment: WrapAlignment.spaceAround,
+                spacing: 16,
+                runSpacing: 10,
                 children: [
-                  _PaySplit('Espèces', summary.cashFcfa),
-                  _PaySplit('Mobile Money', summary.mobileMoneyFcfa),
-                  _PaySplit('Carte', summary.cardFcfa),
+                  if (payments.enableCash)
+                    _PaySplit('Espèces', summary.cashFcfa),
+                  if (payments.enableMobileMoney)
+                    _PaySplit('Mobile Money', summary.mobileMoneyFcfa),
+                  if (payments.enableCard) _PaySplit('Carte', summary.cardFcfa),
+                  if (!payments.enableCash &&
+                      !payments.enableMobileMoney &&
+                      !payments.enableCard)
+                    _PaySplit('Espèces', summary.cashFcfa),
                 ],
               ),
             ),
           ),
+          if (sales.any((s) => s.staffName.trim().isNotEmpty)) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Performance par coiffeur',
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  children: (() {
+                    final totals = <String, int>{};
+                    final counts = <String, int>{};
+                    for (final s in sales) {
+                      final key = s.staffName.trim();
+                      if (key.isEmpty) continue;
+                      totals[key] = (totals[key] ?? 0) + s.amountFcfa;
+                      counts[key] = (counts[key] ?? 0) + 1;
+                    }
+                    final entries = totals.entries.toList()
+                      ..sort((a, b) => b.value.compareTo(a.value));
+                    return entries
+                        .map(
+                          (e) => ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              radius: 16,
+                              backgroundColor:
+                                  brandColor.withValues(alpha: 0.12),
+                              child: Icon(
+                                Icons.person_outline_rounded,
+                                size: 17,
+                                color: brandColor,
+                              ),
+                            ),
+                            title: Text(
+                              e.key,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text('${counts[e.key]} passage(s)'),
+                            trailing: Text(
+                              formatFcfa(e.value),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList();
+                  })(),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           const Text(
             'Encaissements',
@@ -341,8 +455,35 @@ class _BudgetTabState extends State<BudgetTab> {
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, size: 18),
-                          onPressed: () =>
-                              widget.controller.deleteExpense(exp.id),
+                          onPressed: () async {
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Supprimer la dépense ?'),
+                                content: Text(
+                                  'Voulez-vous vraiment supprimer « ${exp.title} » (${formatFcfa(exp.amountFcfa)}) ?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.of(ctx).pop(false),
+                                    child: const Text('Annuler'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () =>
+                                        Navigator.of(ctx).pop(true),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.danger,
+                                    ),
+                                    child: const Text('Supprimer'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed == true) {
+                              widget.controller.deleteExpense(exp.id);
+                            }
+                          },
                         ),
                       ],
                     ),

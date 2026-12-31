@@ -2,8 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/salon_models.dart';
+import '../services/app_update_service.dart';
 import '../state/app_controller.dart';
 import '../theme/dynamic_theme.dart';
+import '../widgets/password_strength_indicator.dart';
 import '../widgets/salon_logo_badge.dart';
 
 class SuperAdminScreen extends StatefulWidget {
@@ -47,77 +49,83 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Nouveau MDP • ${salon.name}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Utile si le gérant a oublié son mot de passe. Vous pourrez lui communiquer le nouveau sur WhatsApp.',
-              style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: passCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Nouveau mot de passe (min. 4 car.)',
-                prefixIcon: Icon(Icons.lock_outline_rounded),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: confirmCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Confirmer le mot de passe',
-                prefixIcon: Icon(Icons.lock_person_outlined),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton.icon(
-            onPressed: () {
-              final p = passCtrl.text.trim();
-              if (p.length < 4) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Minimum 4 caractères requis.'),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Nouveau MDP • ${salon.name}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Utile si le gérant a oublié son mot de passe. Vous pourrez lui communiquer le nouveau sur WhatsApp.',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: passCtrl,
+                  onChanged: (_) => setDialogState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Nouveau mot de passe (min. 6 car.)',
+                    prefixIcon: Icon(Icons.lock_outline_rounded),
                   ),
+                ),
+                PasswordStrengthIndicator(password: passCtrl.text),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: confirmCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Confirmer le mot de passe',
+                    prefixIcon: Icon(Icons.lock_person_outlined),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Annuler'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                final p = passCtrl.text.trim();
+                if (p.length < 6) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Minimum 6 caractères requis.'),
+                    ),
+                  );
+                  return;
+                }
+                if (p != confirmCtrl.text.trim()) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Les deux mots de passe ne correspondent pas.',
+                      ),
+                    ),
+                  );
+                  return;
+                }
+                widget.controller.resetManagerPassword(
+                  salonId: salon.id,
+                  newPassword: p,
                 );
-                return;
-              }
-              if (p != confirmCtrl.text.trim()) {
+                Navigator.of(context).pop();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
+                  SnackBar(
                     content: Text(
-                      'Les deux mots de passe ne correspondent pas.',
+                      'Mot de passe de ${salon.name} mis à jour !',
                     ),
                   ),
                 );
-                return;
-              }
-              widget.controller.resetManagerPassword(
-                salonId: salon.id,
-                newPassword: p,
-              );
-              Navigator.of(context).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Mot de passe de ${salon.name} mis à jour !',
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(Icons.check_rounded, size: 18),
-            label: const Text('Enregistrer'),
-          ),
-        ],
+              },
+              icon: const Icon(Icons.check_rounded, size: 18),
+              label: const Text('Enregistrer'),
+            ),
+          ],
+        ),
       ),
     );
 
@@ -710,6 +718,182 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
     }).toList();
   }
 
+  Future<void> _showPublishReleaseSheet(BuildContext context) async {
+    final versionNameCtrl = TextEditingController(
+      text: AppReleaseInfo.currentVersionName,
+    );
+    final versionCodeCtrl = TextEditingController(
+      text: '${AppReleaseInfo.currentVersionCode + 1}',
+    );
+    final urlCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    var isMandatory = false;
+    var saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                4,
+                20,
+                MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Publier une mise à jour APK',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Met à jour Firestore (app_config/release) pour notifier tous les salons.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: versionNameCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Version (ex. 1.0.1)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: versionCodeCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Build code (ex. 2)',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: urlCtrl,
+                      keyboardType: TextInputType.url,
+                      decoration: const InputDecoration(
+                        labelText: 'Lien HTTPS GitHub Release (.apk)',
+                        hintText: 'https://github.com/.../releases/download/...',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: notesCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Nouveautés (affiché aux salons)',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Mise à jour obligatoire'),
+                      value: isMandatory,
+                      onChanged: (v) => setModalState(() => isMandatory = v),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              final code = int.tryParse(
+                                    versionCodeCtrl.text.trim(),
+                                  ) ??
+                                  0;
+                              final info = AppReleaseInfo(
+                                latestVersionName: versionNameCtrl.text.trim(),
+                                latestVersionCode: code,
+                                downloadUrl: urlCtrl.text.trim(),
+                                notes: notesCtrl.text.trim(),
+                                isMandatory: isMandatory,
+                              );
+                              if (info.latestVersionName.isEmpty ||
+                                  code <= 0 ||
+                                  !info.hasSafeDownloadUrl) {
+                                ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Renseignez une version, un build code positif et un lien HTTPS valide.',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              setModalState(() => saving = true);
+                              final ok = await AppUpdateService.publishRelease(
+                                info,
+                              );
+                              if (!sheetCtx.mounted) return;
+                              setModalState(() => saving = false);
+                              if (ok) {
+                                Navigator.of(sheetCtx).pop();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Mise à jour v${info.latestVersionName} publiée !',
+                                    ),
+                                  ),
+                                );
+                              } else {
+                                ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Publication impossible (vérifiez la connexion Super Admin Firebase).',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                      icon: saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cloud_upload_outlined),
+                      label: Text(
+                        saving ? 'Publication...' : 'Publier la mise à jour',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    versionNameCtrl.dispose();
+    versionCodeCtrl.dispose();
+    urlCtrl.dispose();
+    notesCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
@@ -958,6 +1142,29 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
                     ),
                   ],
                 ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            // APK release publisher (updates Firestore app_config/release)
+            Card(
+              child: ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFF3ECE4),
+                  child: Icon(
+                    Icons.system_update_rounded,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                title: const Text(
+                  'Publier une mise à jour APK',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                ),
+                subtitle: const Text(
+                  'Version locale : v${AppReleaseInfo.currentVersionName} (build ${AppReleaseInfo.currentVersionCode})',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _showPublishReleaseSheet(context),
               ),
             ),
             const SizedBox(height: 12),

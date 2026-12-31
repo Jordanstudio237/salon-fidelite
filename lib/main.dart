@@ -1,5 +1,8 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'firebase_options.dart';
 import 'models/salon_models.dart';
 import 'screens/login_screen.dart';
 import 'screens/salon_shell.dart';
@@ -7,8 +10,23 @@ import 'screens/super_admin_screen.dart';
 import 'state/app_controller.dart';
 import 'theme/dynamic_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  } catch (e) {
+    debugPrint('[Firebase] Init skipped (offline/local mode): $e');
+  }
+  try {
+    // Keep offline persistence active so salons work even without internet.
+    FirebaseFirestore.instance.settings = const Settings(
+      persistenceEnabled: true,
+    );
+  } catch (e) {
+    debugPrint('[Firestore] Persistence setting skipped: $e');
+  }
   runApp(const SalonFideliteApp());
 }
 

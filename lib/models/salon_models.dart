@@ -519,6 +519,7 @@ class SaleRecord {
     required this.paymentMethod,
     required this.createdAt,
     this.isRewardUsed = false,
+    this.staffName = '',
   });
 
   final String id;
@@ -531,6 +532,7 @@ class SaleRecord {
   final PaymentMethod paymentMethod;
   final DateTime createdAt;
   final bool isRewardUsed;
+  final String staffName;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -543,6 +545,7 @@ class SaleRecord {
     'paymentMethod': paymentMethod.name,
     'createdAt': createdAt.toIso8601String(),
     'isRewardUsed': isRewardUsed,
+    if (staffName.isNotEmpty) 'staffName': staffName,
   };
 
   factory SaleRecord.fromJson(Map<String, dynamic> json) {
@@ -557,6 +560,7 @@ class SaleRecord {
       paymentMethod: PaymentMethod.fromName(json['paymentMethod'] as String?),
       createdAt: DateTime.parse(json['createdAt'] as String),
       isRewardUsed: json['isRewardUsed'] as bool? ?? false,
+      staffName: (json['staffName'] as String? ?? '').trim(),
     );
   }
 }
@@ -595,11 +599,69 @@ class ExpenseRecord {
   }
 }
 
+class PaymentSettings {
+  const PaymentSettings({
+    this.enableCash = true,
+    this.enableMobileMoney = false,
+    this.enableCard = false,
+  });
+
+  final bool enableCash;
+  final bool enableMobileMoney;
+  final bool enableCard;
+
+  bool isEnabled(PaymentMethod method) {
+    return switch (method) {
+      PaymentMethod.especes => enableCash,
+      PaymentMethod.mobileMoney => enableMobileMoney,
+      PaymentMethod.carte => enableCard,
+    };
+  }
+
+  List<PaymentMethod> get activeMethods {
+    final list = <PaymentMethod>[
+      if (enableCash) PaymentMethod.especes,
+      if (enableMobileMoney) PaymentMethod.mobileMoney,
+      if (enableCard) PaymentMethod.carte,
+    ];
+    return list.isEmpty ? const [PaymentMethod.especes] : list;
+  }
+
+  PaymentSettings copyWith({
+    bool? enableCash,
+    bool? enableMobileMoney,
+    bool? enableCard,
+  }) {
+    return PaymentSettings(
+      enableCash: enableCash ?? this.enableCash,
+      enableMobileMoney: enableMobileMoney ?? this.enableMobileMoney,
+      enableCard: enableCard ?? this.enableCard,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'enableCash': enableCash,
+    'enableMobileMoney': enableMobileMoney,
+    'enableCard': enableCard,
+  };
+
+  factory PaymentSettings.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const PaymentSettings();
+    return PaymentSettings(
+      enableCash: json['enableCash'] as bool? ?? true,
+      enableMobileMoney: json['enableMobileMoney'] as bool? ?? false,
+      enableCard: json['enableCard'] as bool? ?? false,
+    );
+  }
+}
+
 class SalonTenant {
   const SalonTenant({
     required this.id,
     required this.name,
     required this.city,
+    this.latitude,
+    this.longitude,
     required this.sector,
     required this.brandColorValue,
     required this.logoKey,
@@ -615,6 +677,9 @@ class SalonTenant {
     required this.sales,
     required this.expenses,
     this.stock = const [],
+    this.staffMembers = const [],
+    this.paymentSettings = const PaymentSettings(),
+    this.isDemoData = false,
     required this.nextMemberNumber,
     this.adminNote = '',
   });
@@ -623,6 +688,8 @@ class SalonTenant {
   final String id;
   final String name;
   final String city;
+  final double? latitude;
+  final double? longitude;
   final BusinessSector sector;
   final int brandColorValue;
   final String logoKey;
@@ -645,7 +712,12 @@ class SalonTenant {
   final List<SaleRecord> sales;
   final List<ExpenseRecord> expenses;
   final List<StockItem> stock;
+  final List<String> staffMembers;
+  final PaymentSettings paymentSettings;
+  final bool isDemoData;
   final int nextMemberNumber;
+
+  bool get hasCoordinates => latitude != null && longitude != null;
 
   int get daysUntilExpiry {
     final now = DateTime.now();
@@ -678,6 +750,9 @@ class SalonTenant {
   SalonTenant copyWith({
     String? name,
     String? city,
+    double? latitude,
+    double? longitude,
+    bool clearCoordinates = false,
     BusinessSector? sector,
     int? brandColorValue,
     String? logoKey,
@@ -695,12 +770,17 @@ class SalonTenant {
     List<SaleRecord>? sales,
     List<ExpenseRecord>? expenses,
     List<StockItem>? stock,
+    List<String>? staffMembers,
+    PaymentSettings? paymentSettings,
+    bool? isDemoData,
     int? nextMemberNumber,
   }) {
     return SalonTenant(
       id: id,
       name: name ?? this.name,
       city: city ?? this.city,
+      latitude: clearCoordinates ? null : (latitude ?? this.latitude),
+      longitude: clearCoordinates ? null : (longitude ?? this.longitude),
       sector: sector ?? this.sector,
       brandColorValue: brandColorValue ?? this.brandColorValue,
       logoKey: logoKey ?? this.logoKey,
@@ -718,6 +798,9 @@ class SalonTenant {
       sales: sales ?? this.sales,
       expenses: expenses ?? this.expenses,
       stock: stock ?? this.stock,
+      staffMembers: staffMembers ?? this.staffMembers,
+      paymentSettings: paymentSettings ?? this.paymentSettings,
+      isDemoData: isDemoData ?? this.isDemoData,
       nextMemberNumber: nextMemberNumber ?? this.nextMemberNumber,
     );
   }
@@ -726,6 +809,8 @@ class SalonTenant {
     'id': id,
     'name': name,
     'city': city,
+    if (latitude != null) 'latitude': latitude,
+    if (longitude != null) 'longitude': longitude,
     'sector': sector.name,
     'brandColorValue': brandColorValue,
     'logoKey': logoKey,
@@ -742,6 +827,9 @@ class SalonTenant {
     'sales': sales.map((e) => e.toJson()).toList(),
     'expenses': expenses.map((e) => e.toJson()).toList(),
     'stock': stock.map((e) => e.toJson()).toList(),
+    if (staffMembers.isNotEmpty) 'staffMembers': staffMembers,
+    'paymentSettings': paymentSettings.toJson(),
+    'isDemoData': isDemoData,
     'nextMemberNumber': nextMemberNumber,
   };
 
@@ -752,11 +840,13 @@ class SalonTenant {
       id: json['id'] as String,
       name: json['name'] as String,
       city: json['city'] as String? ?? 'Douala',
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
       sector: BusinessSector.fromName(json['sector'] as String?),
       brandColorValue: json['brandColorValue'] as int? ?? 0xFF2B211B,
       logoKey: json['logoKey'] as String? ?? 'scissors',
       logoBase64: json['logoBase64'] as String?,
-      managerPin: json['managerPin'] as String? ?? '1234',
+      managerPin: json['managerPin'] as String? ?? '',
       managerPhone: json['managerPhone'] as String? ?? '',
       isActive: json['isActive'] as bool? ?? true,
       plan: SubscriptionPlan.fromName(json['plan'] as String?),
@@ -782,6 +872,14 @@ class SalonTenant {
       stock: (json['stock'] as List<dynamic>? ?? [])
           .map((e) => StockItem.fromJson(e as Map<String, dynamic>))
           .toList(),
+      staffMembers: (json['staffMembers'] as List<dynamic>? ?? [])
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      paymentSettings: PaymentSettings.fromJson(
+        json['paymentSettings'] as Map<String, dynamic>?,
+      ),
+      isDemoData: json['isDemoData'] as bool? ?? false,
       nextMemberNumber: json['nextMemberNumber'] as int? ?? 100,
     );
   }
@@ -836,6 +934,27 @@ class AppDatabase {
   }
 
   SalonTenant get activeSalon {
+    if (salons.isEmpty) {
+      return SalonTenant(
+        id: '',
+        name: 'SalonFidèle',
+        city: '',
+        sector: BusinessSector.coiffure,
+        brandColorValue: 0xFF2B211B,
+        logoKey: 'scissors',
+        managerPin: '',
+        isActive: true,
+        plan: SubscriptionPlan.trial,
+        subscriptionExpiresAt: DateTime.now().add(const Duration(days: 30)),
+        rules: const LoyaltyRules(),
+        services: const [],
+        clients: const [],
+        sales: const [],
+        expenses: const [],
+        stock: const [],
+        nextMemberNumber: 101,
+      );
+    }
     return salons.firstWhere(
       (s) => s.id == activeSalonId,
       orElse: () => salons.first,
@@ -891,7 +1010,7 @@ class AppDatabase {
     final lastSeenRaw = json['lastSeenAt'] as String?;
     return AppDatabase(
       activeSalonId: json['activeSalonId'] as String,
-      superAdminUsername: json['superAdminUsername'] as String? ?? 'Jordan',
+      superAdminUsername: json['superAdminUsername'] as String? ?? '',
       superAdminPasswordHash: json['superAdminPasswordHash'] as String? ?? '',
       supportWhatsApp: json['supportWhatsApp'] as String? ?? '+237 677 22 58 89',
       standardMonthlyPriceFcfa:

@@ -1,9 +1,13 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/seed_data.dart';
 import '../models/salon_models.dart';
+import '../models/subscription_lease.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/sync_queue_service.dart';
 
 class VisitResult {
   const VisitResult({
@@ -59,26 +63,99 @@ class AppController extends ChangeNotifier {
   AppController() : _db = SeedData.initialDatabase();
 
   static const String _storageKey = 'salon_saas_local_db_v3';
+  static const String _secLockKey = 'salon_sec_login_lock_v1';
+
+  final CloudSyncService cloudSync = CloudSyncService();
+  final SyncQueueService syncQueue = SyncQueueService();
 
   AppDatabase _db;
   UserRole _role = UserRole.none;
   bool _isLoaded = false;
   String? _pendingWelcomeSalonName;
   int _failedLoginAttempts = 0;
+  int _lockoutTier = 0;
   DateTime? _loginLockedUntil;
 
   static const int _maxFailedLogins = 5;
-  static const Duration _lockoutDuration = Duration(seconds: 30);
+  static const List<Duration> _lockoutSchedule = [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+    Duration(minutes: 30),
+  ];
+
+  int get failedLoginAttempts => _failedLoginAttempts;
+  int get remainingAttemptsBeforeLock =>
+      (_maxFailedLogins - _failedLoginAttempts).clamp(0, _maxFailedLogins);
+  int get lockoutTier => _lockoutTier;
+
+  DateTime get _effectiveNow {
+    final now = DateTime.now();
+    final seen = _db.lastSeenAt;
+    if (seen != null && seen.isAfter(now)) return seen;
+    return now;
+  }
 
   bool get isLoginRateLimited {
     if (_loginLockedUntil == null) return false;
-    return DateTime.now().isBefore(_loginLockedUntil!);
+    return _effectiveNow.isBefore(_loginLockedUntil!);
   }
 
   int get loginLockRemainingSeconds {
     if (_loginLockedUntil == null) return 0;
-    final diff = _loginLockedUntil!.difference(DateTime.now()).inSeconds;
+    final diff = _loginLockedUntil!.difference(_effectiveNow).inSeconds;
     return diff > 0 ? diff : 0;
+  }
+
+  Future<void> _loadSecurityLockState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_secLockKey);
+      if (raw == null || raw.isEmpty) return;
+      final parts = raw.split('|');
+      if (parts.length < 3) return;
+      _failedLoginAttempts = int.tryParse(parts[0]) ?? 0;
+      _lockoutTier = int.tryParse(parts[1]) ?? 0;
+      final untilMs = int.tryParse(parts[2]) ?? 0;
+      _loginLockedUntil = untilMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(untilMs)
+          : null;
+    } catch (_) {
+      // Non-fatal in restricted environments.
+    }
+  }
+
+  Future<void> _saveSecurityLockState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final untilMs = _loginLockedUntil?.millisecondsSinceEpoch ?? 0;
+      await prefs.setString(
+        _secLockKey,
+        '$_failedLoginAttempts|$_lockoutTier|$untilMs',
+      );
+    } catch (_) {
+      // Non-fatal in restricted environments.
+    }
+  }
+
+  void _recordFailedLoginAttempt({bool forceLock = false}) {
+    _failedLoginAttempts += 1;
+    if (forceLock || _failedLoginAttempts >= _maxFailedLogins) {
+      final tierIdx = _lockoutTier.clamp(0, _lockoutSchedule.length - 1);
+      final duration = _lockoutSchedule[tierIdx];
+      _loginLockedUntil = _effectiveNow.add(duration);
+      _lockoutTier = (_lockoutTier + 1).clamp(0, _lockoutSchedule.length);
+      _failedLoginAttempts = 0;
+      notifyListeners();
+    }
+    _saveSecurityLockState();
+  }
+
+  void _clearFailedLoginAttempts() {
+    _failedLoginAttempts = 0;
+    _lockoutTier = 0;
+    _loginLockedUntil = null;
+    _saveSecurityLockState();
   }
 
   AppDatabase get db => _db;
@@ -105,6 +182,7 @@ class AppController extends ChangeNotifier {
       if (raw != null && raw.isNotEmpty) {
         _db = AppDatabase.fromRawJson(raw);
       }
+      await _loadSecurityLockState();
       _recordCurrentClock();
     } catch (_) {
       _db = SeedData.initialDatabase();
@@ -149,9 +227,110 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_storageKey, _db.toRawJson());
+      await cloudSync.pushDatabaseSnapshot(_db);
     } catch (_) {
       // Non-fatal in test or restricted environments.
     }
+  }
+
+  DateTime? _lastSyncedAt;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+
+  SyncStatus get syncStatus => syncQueue.overallStatus;
+
+  /// Triggers an immediate local + cloud sync snapshot and records the timestamp.
+  Future<bool> forceSyncNow() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_storageKey, _db.toRawJson());
+      await cloudSync.pushDatabaseSnapshot(_db);
+      _lastSyncedAt = DateTime.now();
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void updateStaffMembers(List<String> members) {
+    final cleaned = members
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .take(50)
+        .toList();
+    _updateActiveSalon((s) => s.copyWith(staffMembers: cleaned));
+  }
+
+  /// Exports the active salon as a self-contained JSON backup string.
+  String exportActiveSalonBackupJson() {
+    return jsonEncode({
+      'format': 'salon_fidele_backup_v1',
+      'exportedAt': DateTime.now().toIso8601String(),
+      'salon': activeSalon.toJson(),
+    });
+  }
+
+  /// Restores the active salon data from a JSON backup created by
+  /// [exportActiveSalonBackupJson]. Preserves the current salon ID & billing status.
+  bool importActiveSalonBackupJson(String rawJson) {
+    try {
+      final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+      final salonJson = decoded['salon'] as Map<String, dynamic>?;
+      if (salonJson == null) return false;
+      final restored = SalonTenant.fromJson(salonJson);
+      _updateActiveSalon(
+        (current) => current.copyWith(
+          name: restored.name,
+          city: restored.city,
+          latitude: restored.latitude,
+          longitude: restored.longitude,
+          sector: restored.sector,
+          brandColorValue: restored.brandColorValue,
+          logoKey: restored.logoKey,
+          logoBase64: restored.logoBase64,
+          rules: restored.rules,
+          services: restored.services,
+          clients: restored.clients,
+          sales: restored.sales,
+          expenses: restored.expenses,
+          stock: restored.stock,
+          staffMembers: restored.staffMembers,
+          paymentSettings: restored.paymentSettings,
+          nextMemberNumber: restored.nextMemberNumber > current.nextMemberNumber
+              ? restored.nextMemberNumber
+              : current.nextMemberNumber,
+        ),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Offline-verifiable subscription lease for the active salon.
+  SubscriptionLease get activeLease => SubscriptionLease.issueLocal(
+    salonId: activeSalon.id,
+    plan: activeSalon.plan,
+    expiresAt: activeSalon.subscriptionExpiresAt,
+    isActive: activeSalon.isActive,
+  );
+
+  void updatePaymentSettings(PaymentSettings settings) {
+    _updateActiveSalon((s) => s.copyWith(paymentSettings: settings));
+  }
+
+  /// Clear human-readable summary of the active loyalty rule.
+  String get loyaltyRuleSummary {
+    final r = activeSalon.rules;
+    return switch (r.mode) {
+      LoyaltyMode.visitsOnly =>
+        '${r.visitsForFreeService} visites = 1 prestation offerte',
+      LoyaltyMode.pointsOnly =>
+        '${r.pointsPerVisit} pts / visite • Récompense à ${r.pointsRewardThreshold} pts',
+      LoyaltyMode.both =>
+        '${r.visitsForFreeService} visites = 1 offerte • ${r.pointsPerVisit} pts/visite (seuil ${r.pointsRewardThreshold} pts)',
+    };
   }
 
   void _updateActiveSalon(SalonTenant Function(SalonTenant current) updater) {
@@ -159,6 +338,13 @@ class AppController extends ChangeNotifier {
         .map((s) => s.id == activeSalon.id ? updater(s) : s)
         .toList();
     _db = _db.copyWith(salons: updatedList);
+    syncQueue.enqueue(
+      salonId: activeSalon.id,
+      entityType: SyncEntityType.salon,
+      entityId: activeSalon.id,
+      operation: 'upsert',
+      payload: {'updatedAt': DateTime.now().toIso8601String()},
+    );
     notifyListeners();
     _persist();
   }
@@ -174,6 +360,95 @@ class AppController extends ChangeNotifier {
     _persist();
   }
 
+  /// Unified login with Firebase Auth + real-time Firestore sync (falls back
+  /// cleanly to local credentials when offline or in unit tests).
+  Future<UserRole> loginUnifiedAsync({
+    required String identifier,
+    required String password,
+  }) async {
+    if (isLoginRateLimited) return UserRole.none;
+
+    final idClean = identifier.trim();
+    final passClean = password.trim();
+    if (idClean.isEmpty || passClean.isEmpty) return UserRole.none;
+
+    // Try real Firebase Auth first when initialized
+    if (cloudSync.isFirebaseInitialized) {
+      final cred = await cloudSync.signInWithCloud(
+        identifier: idClean,
+        password: passClean,
+      );
+      if (cred != null) {
+        _clearFailedLoginAttempts();
+        // Keep Firebase Auth claims as the sole authority for Super Admin in cloud mode.
+        final isClaimAdmin = await cloudSync.isCurrentUserSuperAdmin();
+        final isAdmin = isClaimAdmin;
+        _role = isAdmin ? UserRole.superAdmin : UserRole.salonManager;
+        _startLiveCloudSync(isSuperAdmin: isAdmin);
+        final remoteSalons = await cloudSync.fetchSalonsFromCloud(
+          isSuperAdmin: isAdmin,
+        );
+        if (remoteSalons.isNotEmpty) {
+          _mergeRemoteSalons(remoteSalons);
+          if (!isAdmin) {
+            _db = _db.copyWith(activeSalonId: remoteSalons.first.id);
+          }
+        }
+        notifyListeners();
+        return _role;
+      }
+      // If Firebase explicitly rate-limited this account/IP, lock immediately
+      // without allowing local password guessing fallback.
+      if (cloudSync.lastAuthErrorCode == 'too-many-requests') {
+        _recordFailedLoginAttempt(forceLock: true);
+        return UserRole.none;
+      }
+    }
+
+    // Fallback to local offline authentication
+    final localRole = loginUnified(identifier: idClean, password: passClean);
+    if (localRole != UserRole.none && cloudSync.isFirebaseInitialized) {
+      _startLiveCloudSync(isSuperAdmin: localRole == UserRole.superAdmin);
+    }
+    return localRole;
+  }
+
+  void _startLiveCloudSync({required bool isSuperAdmin}) {
+    cloudSync.startSalonsListener(
+      _mergeRemoteSalons,
+      isSuperAdmin: isSuperAdmin,
+    );
+  }
+
+  void _mergeRemoteSalons(List<SalonTenant> remoteSalons) {
+    if (remoteSalons.isEmpty) return;
+    final byId = <String, SalonTenant>{
+      for (final s in _db.salons) s.id: s,
+    };
+    for (final remote in remoteSalons) {
+      final existing = byId[remote.id];
+      if (existing != null) {
+        // Keep local-only rich lists (clients/sales/expenses/stock/logo) if remote doc omits them.
+        byId[remote.id] = remote.copyWith(
+          logoBase64: remote.logoBase64 ?? existing.logoBase64,
+          managerPin: remote.managerPin.isEmpty
+              ? existing.managerPin
+              : remote.managerPin,
+          clients: remote.clients.isEmpty ? existing.clients : remote.clients,
+          sales: remote.sales.isEmpty ? existing.sales : remote.sales,
+          expenses: remote.expenses.isEmpty
+              ? existing.expenses
+              : remote.expenses,
+          stock: remote.stock.isEmpty ? existing.stock : remote.stock,
+        );
+      } else {
+        byId[remote.id] = remote;
+      }
+    }
+    _db = _db.copyWith(salons: byId.values.toList());
+    notifyListeners();
+  }
+
   /// Unified professional login: automatically detects Super Admin or
   /// the matching salon manager without exposing a "Super Admin" tab.
   UserRole loginUnified({
@@ -186,28 +461,33 @@ class AppController extends ChangeNotifier {
     final passClean = password.trim();
     if (idClean.isEmpty || passClean.isEmpty) return UserRole.none;
 
-    // 1. Check Super Admin first (hidden automatic routing)
+    // 1. Check Super Admin only if a password hash has been explicitly set
+    final isAdminConfigured =
+        _db.superAdminUsername.isNotEmpty &&
+        _db.superAdminPasswordHash.isNotEmpty;
     final isAdminUser =
+        isAdminConfigured &&
         idClean.toLowerCase() == _db.superAdminUsername.toLowerCase();
-    final isAdminPass = localHash(passClean) == _db.superAdminPasswordHash;
+    final isAdminPass =
+        isAdminConfigured &&
+        localHash(passClean) == _db.superAdminPasswordHash;
     if (isAdminUser && isAdminPass) {
-      _failedLoginAttempts = 0;
-      _loginLockedUntil = null;
+      _clearFailedLoginAttempts();
       _role = UserRole.superAdmin;
       notifyListeners();
       return UserRole.superAdmin;
     }
 
-    // 2. Match a salon by phone number or salon name
+    // 2. Match a salon by phone number or salon name (only if password is set)
     final digits = _normalizePhone(idClean);
     for (final salon in _db.salons) {
+      if (salon.managerPin.isEmpty) continue;
       final salonDigits = _normalizePhone(salon.managerPhone);
       final phoneMatch =
           digits.isNotEmpty && salonDigits.isNotEmpty && digits == salonDigits;
       final nameMatch = salon.name.toLowerCase() == idClean.toLowerCase();
       if ((phoneMatch || nameMatch) && salon.managerPin == passClean) {
-        _failedLoginAttempts = 0;
-        _loginLockedUntil = null;
+        _clearFailedLoginAttempts();
         _db = _db.copyWith(activeSalonId: salon.id);
         _role = UserRole.salonManager;
         notifyListeners();
@@ -216,24 +496,29 @@ class AppController extends ChangeNotifier {
       }
     }
 
-    _failedLoginAttempts += 1;
-    if (_failedLoginAttempts >= _maxFailedLogins) {
-      _loginLockedUntil = DateTime.now().add(_lockoutDuration);
-      _failedLoginAttempts = 0;
-      notifyListeners();
-    }
-
+    _recordFailedLoginAttempt();
     return UserRole.none;
+  }
+
+  /// Replaces the database in unit/widget tests without shipping demo data in lib/.
+  @visibleForTesting
+  void loadDatabaseForTest(AppDatabase db) {
+    _db = db;
+    notifyListeners();
   }
 
   /// Manager login allows opening the lock screen if expired/suspended so
   /// they see the renewal instructions instead of being silently stuck.
   bool loginAsManager(String pin) {
+    if (isLoginRateLimited) return false;
+    if (activeSalon.managerPin.isEmpty) return false;
     if (pin.trim() == activeSalon.managerPin) {
+      _clearFailedLoginAttempts();
       _role = UserRole.salonManager;
       notifyListeners();
       return true;
     }
+    _recordFailedLoginAttempt();
     return false;
   }
 
@@ -242,6 +527,8 @@ class AppController extends ChangeNotifier {
   SalonTenant? registerSalonSelfService({
     required String name,
     required String city,
+    double? latitude,
+    double? longitude,
     required BusinessSector sector,
     required int brandColorValue,
     required String logoKey,
@@ -261,11 +548,13 @@ class AppController extends ChangeNotifier {
       id: id,
       name: name.trim(),
       city: city.trim().isEmpty ? 'Douala' : city.trim(),
+      latitude: latitude,
+      longitude: longitude,
       sector: sector,
       brandColorValue: brandColorValue,
       logoKey: logoKey,
       logoBase64: logoBase64,
-      managerPin: managerPin.trim().isEmpty ? '1234' : managerPin.trim(),
+      managerPin: managerPin.trim(),
       managerPhone: managerPhone.trim(),
       isActive: true,
       plan: SubscriptionPlan.trial,
@@ -304,6 +593,23 @@ class AppController extends ChangeNotifier {
     _role = UserRole.salonManager;
     notifyListeners();
     _persist();
+    // Register & sync to Firebase Cloud in the background when online.
+    if (cloudSync.isFirebaseInitialized) {
+      final identifier = managerPhone.trim().isNotEmpty
+          ? managerPhone.trim()
+          : newSalon.name;
+      cloudSync
+          .registerWithCloud(
+            identifier: identifier,
+            password: newSalon.managerPin,
+          )
+          .then((cred) async {
+            if (cred != null) {
+              await cloudSync.pushSalon(newSalon);
+              _startLiveCloudSync(isSuperAdmin: false);
+            }
+          });
+    }
     return newSalon;
   }
 
@@ -311,14 +617,20 @@ class AppController extends ChangeNotifier {
     required String username,
     required String password,
   }) {
+    if (isLoginRateLimited) return false;
     final userOk =
+        _db.superAdminUsername.isNotEmpty &&
         username.trim().toLowerCase() == _db.superAdminUsername.toLowerCase();
-    final passOk = localHash(password.trim()) == _db.superAdminPasswordHash;
+    final passOk =
+        _db.superAdminPasswordHash.isNotEmpty &&
+        localHash(password.trim()) == _db.superAdminPasswordHash;
     if (userOk && passOk) {
+      _clearFailedLoginAttempts();
       _role = UserRole.superAdmin;
       notifyListeners();
       return true;
     }
+    _recordFailedLoginAttempt();
     return false;
   }
 
@@ -335,6 +647,7 @@ class AppController extends ChangeNotifier {
   }
 
   void logout() {
+    cloudSync.signOutCloud();
     _role = UserRole.none;
     notifyListeners();
   }
@@ -499,7 +812,7 @@ class AppController extends ChangeNotifier {
     required String newPassword,
   }) {
     final cleaned = newPassword.trim();
-    if (cleaned.length < 4) return false;
+    if (cleaned.length < 6) return false;
     final updated = _db.salons
         .map((s) => s.id == salonId ? s.copyWith(managerPin: cleaned) : s)
         .toList();
@@ -564,6 +877,9 @@ class AppController extends ChangeNotifier {
   void updateActiveSalonBranding({
     required String name,
     required String city,
+    double? latitude,
+    double? longitude,
+    bool clearCoordinates = false,
     required BusinessSector sector,
     required int brandColorValue,
     required String logoKey,
@@ -575,6 +891,9 @@ class AppController extends ChangeNotifier {
       (s) => s.copyWith(
         name: name.trim().isEmpty ? s.name : name.trim(),
         city: city.trim(),
+        latitude: latitude,
+        longitude: longitude,
+        clearCoordinates: clearCoordinates,
         sector: sector,
         brandColorValue: brandColorValue,
         logoKey: logoKey,
@@ -833,6 +1152,7 @@ class AppController extends ChangeNotifier {
     bool useFreeReward = false,
     int? customAmountFcfa,
     int discountPercent = 0,
+    String staffName = '',
   }) {
     final salon = activeSalon;
     final rules = salon.rules;
@@ -965,6 +1285,7 @@ class AppController extends ChangeNotifier {
         paymentMethod: paymentMethod,
         createdAt: now,
         isRewardUsed: useFreeReward,
+        staffName: staffName.trim(),
       );
 
       return s.copyWith(
@@ -1004,6 +1325,7 @@ class AppController extends ChangeNotifier {
   void recordQuickWalkInSale({
     required ServiceItem service,
     required PaymentMethod paymentMethod,
+    String staffName = '',
   }) {
     final now = DateTime.now();
     final sale = SaleRecord(
@@ -1015,6 +1337,7 @@ class AppController extends ChangeNotifier {
       pointsEarned: 0,
       paymentMethod: paymentMethod,
       createdAt: now,
+      staffName: staffName.trim(),
     );
 
     _updateActiveSalon((s) => s.copyWith(sales: [sale, ...s.sales]));
@@ -1037,6 +1360,146 @@ class AppController extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
     _updateActiveSalon((s) => s.copyWith(expenses: [expense, ...s.expenses]));
+  }
+
+  /// Returns the most recent sales for a specific client (newest first).
+  List<SaleRecord> recentSalesForClient(String clientId, {int limit = 5}) {
+    return activeSalon.sales
+        .where((s) => s.clientId == clientId)
+        .take(limit)
+        .toList();
+  }
+
+  /// Cancels a sale recorded today (to fix a cashier mistake) and restores
+  /// client points/visits/reward when applicable.
+  bool cancelSaleToday(String saleId) {
+    final now = DateTime.now();
+    final idx = activeSalon.sales.indexWhere((s) => s.id == saleId);
+    if (idx < 0) return false;
+    final sale = activeSalon.sales[idx];
+    final isToday = sale.createdAt.year == now.year &&
+        sale.createdAt.month == now.month &&
+        sale.createdAt.day == now.day;
+    if (!isToday) return false;
+
+    _updateActiveSalon((s) {
+      final updatedSales = s.sales.where((item) => item.id != saleId).toList();
+      final updatedClients = sale.clientId == null
+          ? s.clients
+          : s.clients.map((c) {
+              if (c.id != sale.clientId) return c;
+              final nextTotal = (c.totalVisits - 1).clamp(0, 999999);
+              final nextCycle = (c.cycleVisits - 1).clamp(0, 999999);
+              final nextPoints = (c.pointsBalance - sale.pointsEarned).clamp(
+                0,
+                999999,
+              );
+              final nextLifetime = (c.lifetimePoints - sale.pointsEarned).clamp(
+                0,
+                999999,
+              );
+              final nextFree = sale.isRewardUsed
+                  ? c.freeRewardsReady + 1
+                  : c.freeRewardsReady;
+              return c.copyWith(
+                totalVisits: nextTotal,
+                cycleVisits: nextCycle,
+                pointsBalance: nextPoints,
+                lifetimePoints: nextLifetime,
+                freeRewardsReady: nextFree,
+              );
+            }).toList();
+      return s.copyWith(sales: updatedSales, clients: updatedClients);
+    });
+    return true;
+  }
+
+  bool isClientInactive(ClientProfile client, {int days = 30}) {
+    return DateTime.now().difference(client.lastVisitAt).inDays >= days;
+  }
+
+  int inactiveClientsCount({int days = 30}) {
+    return activeSalon.clients
+        .where((c) => isClientInactive(c, days: days))
+        .length;
+  }
+
+  /// Generates a concise WhatsApp-ready cashbox & stock report.
+  String buildDailyReportText(BudgetPeriod period) {
+    final salon = activeSalon;
+    final summary = summaryForPeriod(period);
+    final payments = salon.paymentSettings;
+    final lowItems = salon.stock.where((i) => i.isLowStock).toList();
+    final lines = <String>[
+      'Bilan ${salon.name} (${period.label})',
+      'Passages : ${summary.salesCount}',
+      'Recettes : ${formatFcfa(summary.revenueFcfa)}',
+      if (payments.enableCash) '- Espèces : ${formatFcfa(summary.cashFcfa)}',
+      if (payments.enableMobileMoney)
+        '- Mobile Money : ${formatFcfa(summary.mobileMoneyFcfa)}',
+      if (payments.enableCard) '- Carte : ${formatFcfa(summary.cardFcfa)}',
+      'Dépenses : ${formatFcfa(summary.expensesFcfa)}',
+      'Bénéfice net : ${formatFcfa(summary.netProfitFcfa)}',
+      'Panier moyen : ${formatFcfa(summary.averageTicketFcfa)}',
+      if (lowItems.isNotEmpty)
+        'Alertes stock bas (${lowItems.length}) : ${lowItems.map((i) => '${i.name} (${i.quantity})').join(', ')}',
+    ];
+    return lines.join('\n');
+  }
+
+  String _csvCell(Object? value) {
+    final raw = (value ?? '').toString().replaceAll('"', '""');
+    return '"$raw"';
+  }
+
+  /// Semicolon-separated CSV (opens cleanly in French Excel / Google Sheets).
+  String buildCashboxCsv(BudgetPeriod period) {
+    final buf = StringBuffer()
+      ..writeln('Type;Date;Libelle;Client;Paiement;Montant_FCFA');
+    for (final s in salesForPeriod(period)) {
+      buf.writeln(
+        [
+          _csvCell('Recette'),
+          _csvCell(formatDateTimeShort(s.createdAt)),
+          _csvCell(s.serviceName),
+          _csvCell(s.clientLabel),
+          _csvCell(s.paymentMethod.label),
+          _csvCell(s.amountFcfa),
+        ].join(';'),
+      );
+    }
+    for (final e in expensesForPeriod(period)) {
+      buf.writeln(
+        [
+          _csvCell('Depense'),
+          _csvCell(formatDateTimeShort(e.createdAt)),
+          _csvCell(e.title),
+          _csvCell(e.category),
+          _csvCell(''),
+          _csvCell(-e.amountFcfa),
+        ].join(';'),
+      );
+    }
+    return buf.toString();
+  }
+
+  /// Semicolon-separated CSV for stock inventory.
+  String buildStockCsv() {
+    final buf = StringBuffer()
+      ..writeln('Produit;Categorie;Quantite;Seuil_Alerte;Achat_FCFA;Vente_FCFA');
+    for (final item in activeSalon.stock) {
+      buf.writeln(
+        [
+          _csvCell(item.name),
+          _csvCell(item.category),
+          _csvCell(item.quantity),
+          _csvCell(item.minAlertQty),
+          _csvCell(item.buyPriceFcfa),
+          _csvCell(item.sellPriceFcfa),
+        ].join(';'),
+      );
+    }
+    return buf.toString();
   }
 
   void deleteExpense(String expenseId) {
