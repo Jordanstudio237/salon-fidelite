@@ -136,20 +136,28 @@ class ServicesTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final salon = controller.activeSalon;
+    final isStaffMode = controller.isStaffMode;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Tarifs & Prestations')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showServiceEditor(context),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Ajouter un tarif'),
-      ),
+      floatingActionButton: isStaffMode
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _showServiceEditor(context),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Ajouter un tarif'),
+            ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
         children: [
-          const Text(
-            'Le gestionnaire peut fixer librement ses prix en FCFA et le nombre de points par prestation.',
-            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          Text(
+            isStaffMode
+                ? 'Mode employé actif — consultation uniquement (modification réservée au gérant).'
+                : 'Le gestionnaire peut fixer librement ses prix en FCFA et le nombre de points par prestation.',
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.textSecondary,
+            ),
           ),
           const SizedBox(height: 12),
           ...salon.services.map(
@@ -185,25 +193,26 @@ class ServicesTab extends StatelessWidget {
                           fontSize: 14,
                         ),
                       ),
-                      PopupMenuButton<String>(
-                        onSelected: (value) {
-                          if (value == 'edit') {
-                            _showServiceEditor(context, existing: service);
-                          } else if (value == 'delete') {
-                            controller.deleteService(service.id);
-                          }
-                        },
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(
-                            value: 'edit',
-                            child: Text('Modifier le prix'),
-                          ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Text('Supprimer'),
-                          ),
-                        ],
-                      ),
+                      if (!isStaffMode)
+                        PopupMenuButton<String>(
+                          onSelected: (value) {
+                            if (value == 'edit') {
+                              _showServiceEditor(context, existing: service);
+                            } else if (value == 'delete') {
+                              controller.deleteService(service.id);
+                            }
+                          },
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(
+                              value: 'edit',
+                              child: Text('Modifier le prix'),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Supprimer'),
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ),

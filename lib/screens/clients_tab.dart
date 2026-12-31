@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/salon_models.dart';
+import '../services/brand_helpers.dart';
 import '../state/app_controller.dart';
 import '../theme/dynamic_theme.dart';
 import '../widgets/qr_code_widget.dart';
@@ -25,6 +26,187 @@ class _ClientsTabState extends State<ClientsTab> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _showAppointmentsSheet(BuildContext context) async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final serviceCtrl = TextEditingController();
+    final timeCtrl = TextEditingController(text: '14:00');
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setModalState) {
+            final salon = widget.controller.activeSalon;
+            final list = salon.appointments;
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                4,
+                20,
+                MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Agenda & Rendez-vous',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: nameCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Prénom du client',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: timeCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Heure',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: serviceCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Prestation',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: phoneCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                              labelText: 'WhatsApp (opt.)',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        if (nameCtrl.text.trim().isEmpty) return;
+                        widget.controller.addAppointment(
+                          clientName: nameCtrl.text,
+                          phone: phoneCtrl.text,
+                          serviceName: serviceCtrl.text,
+                          timeLabel: timeCtrl.text,
+                        );
+                        nameCtrl.clear();
+                        phoneCtrl.clear();
+                        serviceCtrl.clear();
+                        setModalState(() {});
+                      },
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Ajouter ce rendez-vous'),
+                    ),
+                    const SizedBox(height: 14),
+                    if (list.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          'Aucun rendez-vous enregistré pour le moment.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: AppColors.textSecondary),
+                        ),
+                      )
+                    else
+                      ...list.map(
+                        (rdv) => ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Checkbox(
+                            value: rdv.isDone,
+                            onChanged: (_) {
+                              widget.controller.toggleAppointmentDone(rdv.id);
+                              setModalState(() {});
+                            },
+                          ),
+                          title: Text(
+                            '${rdv.timeLabel} • ${rdv.clientName}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              decoration: rdv.isDone
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                          subtitle: Text(rdv.serviceName),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (rdv.phone.isNotEmpty)
+                                IconButton(
+                                  tooltip: 'Confirmer sur WhatsApp',
+                                  icon: const Icon(
+                                    Icons.chat_outlined,
+                                    size: 20,
+                                  ),
+                                  onPressed: () => openSupportWhatsApp(
+                                    phoneRaw: rdv.phone,
+                                    message:
+                                        'Bonjour ${rdv.clientName}, votre rendez-vous chez ${salon.name} (${rdv.serviceName}) est confirmé pour ${rdv.timeLabel}. À bientôt !',
+                                  ),
+                                ),
+                              IconButton(
+                                tooltip: 'Supprimer',
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 20,
+                                ),
+                                onPressed: () {
+                                  widget.controller.deleteAppointment(rdv.id);
+                                  setModalState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
+    serviceCtrl.dispose();
+    timeCtrl.dispose();
   }
 
   Future<void> _showPassCodeLookupSheet(BuildContext context) async {
@@ -964,6 +1146,8 @@ class _ClientsTabState extends State<ClientsTab> {
     final activePayments = salon.paymentSettings.activeMethods;
     var payment = activePayments.first;
     String? selectedFamilyId = preselectedFamilyMemberId;
+    var selectedStaff =
+        salon.staffMembers.isNotEmpty ? salon.staffMembers.first : '';
     var useFreeReward = false;
 
     await showModalBottomSheet<void>(
@@ -1198,6 +1382,29 @@ class _ClientsTabState extends State<ClientsTab> {
                         }).toList(),
                       ),
                     ],
+                    if (salon.staffMembers.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Coiffeur / Employé',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: salon.staffMembers.map((member) {
+                          return ChoiceChip(
+                            label: Text(member),
+                            selected: selectedStaff == member,
+                            onSelected: (_) =>
+                                setModalState(() => selectedStaff = member),
+                          );
+                        }).toList(),
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     SizedBox(
                       width: double.infinity,
@@ -1218,6 +1425,7 @@ class _ClientsTabState extends State<ClientsTab> {
                                   customAmountFcfa: basePaid,
                                   discountPercent:
                                       useFreeReward ? 0 : discountPercent,
+                                  staffName: selectedStaff,
                                 );
                                 Navigator.of(context).pop();
                                 final who =
@@ -1229,9 +1437,31 @@ class _ClientsTabState extends State<ClientsTab> {
                                     : res.isFirstVisit
                                     ? 'Félicitations pour votre 1ère visite $who ! +${res.pointsEarned} pts.'
                                     : 'Visite enregistrée pour $who (+${res.pointsEarned} pts).';
-                                ScaffoldMessenger.of(
-                                  context,
-                                ).showSnackBar(SnackBar(content: Text(msg)));
+                                final charged = useFreeReward
+                                    ? 0
+                                    : (basePaid *
+                                              (100 - discountPercent) /
+                                              100)
+                                          .round();
+                                final receiptMsg =
+                                    'Merci $who pour votre visite chez ${salon.name} ! '
+                                    'Prestation : ${service.name} '
+                                    '(${useFreeReward ? 'Offert' : formatFcfa(charged)}). '
+                                    'Points gagnés : +${res.pointsEarned} pts.';
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(msg),
+                                    action: SnackBarAction(
+                                      label: 'Reçu WA',
+                                      onPressed: () => openSupportWhatsApp(
+                                        message: receiptMsg,
+                                        phoneRaw: client.phoneFull.isNotEmpty
+                                            ? client.phoneFull
+                                            : salon.managerPhone,
+                                      ),
+                                    ),
+                                  ),
+                                );
                               },
                         icon: const Icon(Icons.verified_rounded),
                         label: Text(
@@ -1694,6 +1924,11 @@ class _ClientsTabState extends State<ClientsTab> {
       appBar: AppBar(
         title: Text(salon.name),
         actions: [
+          IconButton(
+            onPressed: () => _showAppointmentsSheet(context),
+            icon: const Icon(Icons.event_note_outlined),
+            tooltip: 'Agenda & Rendez-vous',
+          ),
           IconButton(
             onPressed: () => _showPassCodeLookupSheet(context),
             icon: const Icon(Icons.qr_code_scanner_rounded),

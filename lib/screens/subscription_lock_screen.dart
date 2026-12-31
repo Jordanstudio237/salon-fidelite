@@ -53,7 +53,7 @@ class SubscriptionLockScreen extends StatelessWidget {
                       const SizedBox(height: 16),
                       Text(
                         isClockTampered
-                            ? 'Heure du téléphone invalide'
+                            ? 'Date et heure à vérifier'
                             : isSuspended
                             ? 'Accès temporairement suspendu'
                             : 'Abonnement expiré',
@@ -66,7 +66,7 @@ class SubscriptionLockScreen extends StatelessWidget {
                       const SizedBox(height: 8),
                       Text(
                         isClockTampered
-                            ? 'L’heure de votre téléphone a été reculée. Remettez la date automatique (ou contactez l’administrateur) pour débloquer votre espace.'
+                            ? 'Veuillez activer la date et l’heure automatiques sur votre téléphone (ou contacter le support) pour accéder à votre espace.'
                             : isSuspended
                             ? 'Le salon « ${salon.name} » a été suspendu par l’administrateur. Vos données clients et caisse sont conservées en toute sécurité.'
                             : 'Votre période ${salon.plan.label} s’est terminée le ${formatShortDate(salon.subscriptionExpiresAt)}. Renouvelez votre abonnement pour débloquer immédiatement toutes les fonctionnalités.',

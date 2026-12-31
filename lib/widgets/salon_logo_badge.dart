@@ -27,11 +27,14 @@ class SalonLogoBadge extends StatelessWidget {
   final double borderRadius;
 
   static const List<SalonLogoOption> options = [
-    SalonLogoOption('scissors', 'Ciseaux', Icons.content_cut_rounded),
+    SalonLogoOption('scissors', 'Coiffure', Icons.content_cut_rounded),
+    SalonLogoOption('crown', 'Barbier / VIP', Icons.workspace_premium_rounded),
     SalonLogoOption('spa', 'Soin / Spa', Icons.spa_rounded),
     SalonLogoOption('sparkle', 'Beauté', Icons.auto_awesome_rounded),
     SalonLogoOption('face', 'Esthétique', Icons.face_retouching_natural_rounded),
-    SalonLogoOption('crown', 'VIP / Barbier', Icons.workspace_premium_rounded),
+    SalonLogoOption('nails', 'Onglerie', Icons.back_hand_outlined),
+    SalonLogoOption('makeup', 'Maquillage', Icons.brush_rounded),
+    SalonLogoOption('braids', 'Tresses', Icons.waves_rounded),
     SalonLogoOption('lotus', 'Bien-être', Icons.self_improvement_rounded),
   ];
 

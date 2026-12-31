@@ -99,6 +99,12 @@ class _SettingsTabState extends State<SettingsTab> {
     var colorValue = salon.brandColorValue;
     var logoKey = salon.logoKey;
     String? logoBase64 = salon.logoBase64;
+    final specialtyKeys = <String>{
+      if (salon.specialtyKeys.isNotEmpty)
+        ...salon.specialtyKeys
+      else
+        salon.logoKey,
+    };
     var clearedLogo = false;
 
     await showModalBottomSheet<void>(
@@ -353,18 +359,54 @@ class _SettingsTabState extends State<SettingsTab> {
                       ),
                     ),
                     const SizedBox(height: 8),
+                    const Text(
+                      'Sélectionnez une ou plusieurs spécialités (ex. Coiffure + Soin/Spa + Onglerie).',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: SalonLogoBadge.options.map((opt) {
-                        return ChoiceChip(
-                          avatar: Icon(opt.icon, size: 17),
-                          label: Text(opt.label),
-                          selected: logoBase64 == null && logoKey == opt.key,
-                          onSelected: (_) => setModalState(() {
-                            logoBase64 = null;
-                            clearedLogo = true;
-                            logoKey = opt.key;
+                        final isSelected = specialtyKeys.contains(opt.key);
+                        final accent = Color(colorValue);
+                        return FilterChip(
+                          avatar: Icon(
+                            opt.icon,
+                            size: 16,
+                            color: isSelected
+                                ? accent
+                                : AppColors.textSecondary,
+                          ),
+                          label: Text(
+                            opt.label,
+                            style: TextStyle(
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          selected: isSelected,
+                          showCheckmark: false,
+                          selectedColor: accent.withValues(alpha: 0.14),
+                          side: BorderSide(
+                            color: isSelected ? accent : AppColors.border,
+                          ),
+                          onSelected: (checked) => setModalState(() {
+                            if (checked) {
+                              specialtyKeys.add(opt.key);
+                              if (specialtyKeys.length == 1) {
+                                logoKey = opt.key;
+                              }
+                            } else if (specialtyKeys.length > 1) {
+                              specialtyKeys.remove(opt.key);
+                              if (logoKey == opt.key) {
+                                logoKey = specialtyKeys.first;
+                              }
+                            }
                           }),
                         );
                       }).toList(),
@@ -396,6 +438,7 @@ class _SettingsTabState extends State<SettingsTab> {
                             logoKey: logoKey,
                             logoBase64: logoBase64,
                             clearLogoBase64: clearedLogo,
+                            specialtyKeys: specialtyKeys.toList(),
                             managerPin: pinCtrl.text,
                           );
                           Navigator.of(context).pop();
@@ -786,6 +829,198 @@ class _SettingsTabState extends State<SettingsTab> {
                           )
                           .toList(),
                     ),
+                  const Divider(height: 24),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Mode employé (accès limité)',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Masque le bénéfice net, bloque les prix/sauvegardes et le réglage de l’objectif.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: widget.controller.isStaffMode,
+                    onChanged: (enable) async {
+                      if (enable) {
+                        widget.controller.setStaffMode(true);
+                        return;
+                      }
+                      final pinCtrl = TextEditingController();
+                      final entered = await showDialog<String>(
+                        context: context,
+                        builder: (dCtx) => AlertDialog(
+                          title: const Text('Déverrouiller le mode gérant'),
+                          content: TextField(
+                            controller: pinCtrl,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Code PIN rapide (4 chiffres) ou mot de passe',
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(dCtx).pop(),
+                              child: const Text('Annuler'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () =>
+                                  Navigator.of(dCtx).pop(pinCtrl.text.trim()),
+                              child: const Text('Déverrouiller'),
+                            ),
+                          ],
+                        ),
+                      );
+                      pinCtrl.dispose();
+                      if (entered == null) return;
+                      if (widget.controller.verifyManagerUnlock(entered)) {
+                        widget.controller.setStaffMode(false);
+                      } else if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Code ou mot de passe incorrect.'),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  if (!widget.controller.isStaffMode) ...[
+                    const Divider(indent: 16, endIndent: 16),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.pin_outlined),
+                      title: const Text(
+                        'Code PIN rapide gérant (4 chiffres)',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        widget.controller.activeSalon.managerQuickPin.isEmpty
+                            ? 'Optionnel — pour sortir vite du mode employé'
+                            : 'Configuré (••••)',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: const Icon(Icons.edit_outlined, size: 18),
+                      onTap: () async {
+                        final ctrl = TextEditingController(
+                          text: widget.controller.activeSalon.managerQuickPin,
+                        );
+                        final val = await showDialog<String>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('Code PIN rapide (4 chiffres)'),
+                            content: TextField(
+                              controller: ctrl,
+                              keyboardType: TextInputType.number,
+                              maxLength: 4,
+                              obscureText: true,
+                              decoration: const InputDecoration(
+                                hintText: 'Ex. 1234 (vide pour retirer)',
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(dCtx).pop(),
+                                child: const Text('Annuler'),
+                              ),
+                              ElevatedButton(
+                                onPressed: () =>
+                                    Navigator.of(dCtx).pop(ctrl.text.trim()),
+                                child: const Text('Enregistrer'),
+                              ),
+                            ],
+                          ),
+                        );
+                        ctrl.dispose();
+                        if (val == null) return;
+                        final ok =
+                            widget.controller.updateManagerQuickPin(val);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Code PIN rapide enregistré !'
+                                  : 'Entrez exactement 4 chiffres (ou laissez vide).',
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const Divider(indent: 16, endIndent: 16),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.history_rounded),
+                      title: const Text(
+                        'Historique d’activité',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${widget.controller.activeSalon.activityLogs.length} action(s) récente(s)',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        final logs =
+                            widget.controller.activeSalon.activityLogs;
+                        showModalBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          showDragHandle: true,
+                          backgroundColor: AppColors.surface,
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(24),
+                            ),
+                          ),
+                          builder: (_) => SizedBox(
+                            height: MediaQuery.of(context).size.height * 0.6,
+                            child: logs.isEmpty
+                                ? const Center(
+                                    child: Text(
+                                      'Aucune action enregistrée pour le moment.',
+                                      style: TextStyle(
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  )
+                                : ListView.separated(
+                                    padding: const EdgeInsets.all(16),
+                                    itemCount: logs.length,
+                                    separatorBuilder: (_, _) =>
+                                        const Divider(height: 1),
+                                    itemBuilder: (_, i) {
+                                      final item = logs[i];
+                                      final hh = item.createdAt.hour
+                                          .toString()
+                                          .padLeft(2, '0');
+                                      final mm = item.createdAt.minute
+                                          .toString()
+                                          .padLeft(2, '0');
+                                      return ListTile(
+                                        dense: true,
+                                        title: Text(
+                                          item.action,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        subtitle: Text(
+                                          '${item.actor} • $hh:$mm',
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -832,10 +1067,11 @@ class _SettingsTabState extends State<SettingsTab> {
                     child: const Text('Sync'),
                   ),
                 ),
-                const Divider(indent: 16, endIndent: 16),
-                ListTile(
-                  leading: const Icon(Icons.backup_outlined),
-                  title: const Text('Sauvegarder ou restaurer mes données'),
+                if (!widget.controller.isStaffMode) ...[
+                  const Divider(indent: 16, endIndent: 16),
+                  ListTile(
+                    leading: const Icon(Icons.backup_outlined),
+                    title: const Text('Sauvegarder ou restaurer mes données'),
                   subtitle: const Text(
                     'Gardez une copie de vos clients, ventes et stock en cas de changement de téléphone.',
                     style: TextStyle(fontSize: 12),
@@ -960,6 +1196,7 @@ class _SettingsTabState extends State<SettingsTab> {
                     );
                   },
                 ),
+                ],
                 const Divider(indent: 16, endIndent: 16),
                 ListTile(
                   leading: const Icon(Icons.privacy_tip_outlined),

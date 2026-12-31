@@ -118,6 +118,10 @@ class _BudgetTabState extends State<BudgetTab> {
     final salon = widget.controller.activeSalon;
     final payments = salon.paymentSettings;
     final brandColor = Color(salon.brandColorValue);
+    final isStaffMode = widget.controller.isStaffMode;
+    final todaySummary =
+        widget.controller.summaryForPeriod(BudgetPeriod.today);
+    final dailyGoal = salon.dailyRevenueGoalFcfa;
 
     return Scaffold(
       appBar: AppBar(
@@ -209,7 +213,7 @@ class _BudgetTabState extends State<BudgetTab> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  formatFcfa(summary.netProfitFcfa),
+                  isStaffMode ? 'Mode employé actif' : formatFcfa(summary.netProfitFcfa),
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 28,
@@ -256,6 +260,128 @@ class _BudgetTabState extends State<BudgetTab> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          if (!isStaffMode && todaySummary.revenueFcfa > 0) ...[
+            Card(
+              color: AppColors.surfaceWarm,
+              child: ListTile(
+                leading: Icon(Icons.wb_twilight_rounded, color: brandColor),
+                title: const Text(
+                  'Clôture de caisse du jour',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                ),
+                subtitle: const Text(
+                  'Pensez à envoyer le bilan de la journée sur WhatsApp.',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: TextButton(
+                  onPressed: () {
+                    final report =
+                        widget.controller.buildDailyReportText(_period);
+                    openSupportWhatsApp(
+                      message: report,
+                      phoneRaw: salon.managerPhone.isNotEmpty
+                          ? salon.managerPhone
+                          : widget.controller.db.supportWhatsApp,
+                    );
+                  },
+                  child: const Text('Envoyer'),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Objectif du jour',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      if (!isStaffMode)
+                        IconButton(
+                          tooltip: 'Modifier l’objectif',
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          onPressed: () async {
+                            final ctrl = TextEditingController(
+                              text: dailyGoal > 0 ? '$dailyGoal' : '',
+                            );
+                            final val = await showDialog<int>(
+                              context: context,
+                              builder: (dCtx) => AlertDialog(
+                                title: const Text('Objectif journalier (FCFA)'),
+                                content: TextField(
+                                  controller: ctrl,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    hintText: 'Ex. 50000',
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.of(dCtx).pop(),
+                                    child: const Text('Annuler'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.of(dCtx).pop(
+                                      int.tryParse(ctrl.text.trim()) ?? 0,
+                                    ),
+                                    child: const Text('Enregistrer'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            ctrl.dispose();
+                            if (val != null) {
+                              widget.controller.updateDailyRevenueGoal(val);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                  if (dailyGoal <= 0)
+                    const Text(
+                      'Définissez un objectif de recettes pour suivre la progression quotidienne du salon.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    )
+                  else ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: (todaySummary.revenueFcfa / dailyGoal)
+                            .clamp(0.0, 1.0),
+                        minHeight: 8,
+                        backgroundColor: AppColors.border,
+                        valueColor: AlwaysStoppedAnimation<Color>(brandColor),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${formatFcfa(todaySummary.revenueFcfa)} / ${formatFcfa(dailyGoal)} '
+                      '(${((todaySummary.revenueFcfa / dailyGoal) * 100).round().clamp(0, 999)}%)',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: 12),
           Card(

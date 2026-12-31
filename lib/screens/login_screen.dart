@@ -109,14 +109,13 @@ class _LoginScreenState extends State<LoginScreen> {
         final remaining = widget.controller.remainingAttemptsBeforeLock;
         message = switch (authCode) {
           'firebase-not-initialized' =>
-            'Connexion cloud indisponible sur cet appareil. Vérifiez le réseau.',
+            'Service momentanément indisponible. Vérifiez votre connexion internet.',
           'network-request-failed' =>
             'Pas de connexion internet. Vérifiez votre réseau et réessayez.',
           'too-many-requests' =>
-            'Trop de tentatives sur ce compte. Patientez quelques instants.',
-          // Generic message prevents username/account enumeration attacks.
+            'Trop de tentatives. Patientez quelques instants avant de réessayer.',
           _ => remaining > 0 && remaining <= 3
-              ? 'Identifiant ou mot de passe incorrect. ($remaining tentative(s) restante(s) avant blocage)'
+              ? 'Identifiant ou mot de passe incorrect. ($remaining tentative(s) restante(s))'
               : 'Identifiant ou mot de passe incorrect.',
         };
       }
@@ -166,6 +165,7 @@ class _LoginScreenState extends State<LoginScreen> {
       brandColorValue: result.brandColorValue,
       logoKey: result.logoKey,
       logoBase64: result.logoBase64,
+      specialtyKeys: result.specialtyKeys,
       managerPin: result.password,
       managerPhone: result.phone,
     );
@@ -715,6 +715,7 @@ class _SignupPayload {
     required this.brandColorValue,
     required this.logoKey,
     this.logoBase64,
+    this.specialtyKeys = const [],
     required this.password,
     required this.phone,
   });
@@ -727,6 +728,7 @@ class _SignupPayload {
   final int brandColorValue;
   final String logoKey;
   final String? logoBase64;
+  final List<String> specialtyKeys;
   final String password;
   final String phone;
 }
@@ -764,6 +766,7 @@ class _SelfSignupSheetState extends State<_SelfSignupSheet> {
   int _colorValue = AppColors.presets.first.colorValue;
   String _logoKey = SalonLogoBadge.options.first.key;
   String? _logoBase64;
+  final Set<String> _specialtyKeys = {SalonLogoBadge.options.first.key};
   double? _latitude;
   double? _longitude;
 
@@ -840,6 +843,7 @@ class _SelfSignupSheetState extends State<_SelfSignupSheet> {
         brandColorValue: _colorValue,
         logoKey: _logoKey,
         logoBase64: _logoBase64,
+        specialtyKeys: _specialtyKeys.toList(),
         password: _passCtrl.text,
         phone: _phoneCtrl.text,
       ),
@@ -1209,21 +1213,50 @@ class _SelfSignupSheetState extends State<_SelfSignupSheet> {
         ),
         const SizedBox(height: 14),
         const Text(
-          'Tags d’activité / Spécialités',
+          'Spécialités de votre établissement',
           style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+        ),
+        const SizedBox(height: 3),
+        const Text(
+          'Vous pouvez sélectionner plusieurs activités (ex. Coiffure + Soin/Spa + Onglerie).',
+          style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
         ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: SalonLogoBadge.options.map((opt) {
-            return ChoiceChip(
-              avatar: Icon(opt.icon, size: 16),
-              label: Text(opt.label),
-              selected: _logoBase64 == null && _logoKey == opt.key,
-              onSelected: (_) => setState(() {
-                _logoBase64 = null;
-                _logoKey = opt.key;
+            final isSelected = _specialtyKeys.contains(opt.key);
+            return FilterChip(
+              avatar: Icon(
+                opt.icon,
+                size: 16,
+                color: isSelected ? brandColor : AppColors.textSecondary,
+              ),
+              label: Text(
+                opt.label,
+                style: TextStyle(
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+              selected: isSelected,
+              showCheckmark: false,
+              selectedColor: brandColor.withValues(alpha: 0.14),
+              side: BorderSide(
+                color: isSelected ? brandColor : AppColors.border,
+              ),
+              onSelected: (checked) => setState(() {
+                if (checked) {
+                  _specialtyKeys.add(opt.key);
+                  if (_specialtyKeys.length == 1) {
+                    _logoKey = opt.key;
+                  }
+                } else if (_specialtyKeys.length > 1) {
+                  _specialtyKeys.remove(opt.key);
+                  if (_logoKey == opt.key) {
+                    _logoKey = _specialtyKeys.first;
+                  }
+                }
               }),
             );
           }).toList(),

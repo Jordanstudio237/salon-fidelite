@@ -22,7 +22,8 @@ enum _SalonFilter {
   active('Actifs'),
   trial('Essai'),
   expiring('Expirent'),
-  locked('Bloqués');
+  locked('Bloqués'),
+  trash('Corbeille');
 
   const _SalonFilter(this.label);
   final String label;
@@ -702,12 +703,15 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
     final q = _searchQuery.trim().toLowerCase();
     return salons.where((s) {
       final matchesFilter = switch (_filter) {
-        _SalonFilter.all => true,
-        _SalonFilter.active => !s.isLocked && s.plan != SubscriptionPlan.trial,
-        _SalonFilter.trial => s.plan == SubscriptionPlan.trial,
+        _SalonFilter.trash => s.isDeleted,
+        _SalonFilter.all => !s.isDeleted,
+        _SalonFilter.active =>
+          !s.isDeleted && !s.isLocked && s.plan != SubscriptionPlan.trial,
+        _SalonFilter.trial => !s.isDeleted && s.plan == SubscriptionPlan.trial,
         _SalonFilter.expiring =>
-          s.subscriptionStatus == SubscriptionStatus.expiringSoon,
-        _SalonFilter.locked => s.isLocked,
+          !s.isDeleted &&
+              s.subscriptionStatus == SubscriptionStatus.expiringSoon,
+        _SalonFilter.locked => !s.isDeleted && s.isLocked,
       };
       if (!matchesFilter) return false;
       if (q.isEmpty) return true;
@@ -717,6 +721,72 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
           s.managerPhone.contains(q);
     }).toList();
   }
+
+  Future<bool> _confirmWithAdminCode(
+    BuildContext context, {
+    required String title,
+    required String description,
+    required String confirmLabel,
+  }) async {
+    final ctrl = TextEditingController();
+    var errorText = '';
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setModalState) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(description, style: const TextStyle(fontSize: 13)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                obscureText: true,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Code / mot de passe admin',
+                  errorText: errorText.isEmpty ? null : errorText,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dCtx).pop(false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.danger,
+              ),
+              onPressed: () {
+                final hasHash =
+                    widget.controller.db.superAdminPasswordHash.isNotEmpty;
+                if (hasHash &&
+                    !widget.controller.verifySuperAdminPassword(ctrl.text)) {
+                  setModalState(() {
+                    errorText = 'Code admin incorrect.';
+                  });
+                  return;
+                }
+                Navigator.of(dCtx).pop(true);
+              },
+              child: Text(confirmLabel),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == true && mounted) {
+      _lastVerifiedAdminCode = ctrl.text.trim();
+    }
+    ctrl.dispose();
+    return result == true;
+  }
+
+  String _lastVerifiedAdminCode = '';
 
   Future<void> _showPublishReleaseSheet(BuildContext context) async {
     final versionNameCtrl = TextEditingController(
@@ -1510,42 +1580,130 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
-                            children: [
-                              FilledButton.tonal(
-                                onPressed: () => controller
-                                    .extendSalonSubscription(salon.id, 30),
-                                child: const Text('+30j'),
-                              ),
-                              OutlinedButton(
-                                onPressed: () => _showPlanSheet(context, salon),
-                                child: const Text('Abonnement'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: () => _showResetManagerPasswordDialog(
-                                  context,
-                                  salon,
-                                ),
-                                icon: const Icon(Icons.key_rounded, size: 16),
-                                label: const Text('MDP'),
-                              ),
-                              OutlinedButton(
-                                onPressed: () =>
-                                    controller.expireSalonNow(salon.id),
-                                child: const Text('Expirer'),
-                              ),
-                              OutlinedButton(
-                                onPressed: () =>
-                                    controller.toggleSalonActive(salon.id),
-                                child: Text(
-                                  salon.isActive ? 'Suspendre' : 'Réactiver',
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () =>
-                                    controller.openSalonAsSuperAdmin(salon.id),
-                                child: const Text('Ouvrir'),
-                              ),
-                            ],
+                            children: salon.isDeleted
+                                ? [
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => controller
+                                          .restoreSalonFromTrash(salon.id),
+                                      icon: const Icon(
+                                        Icons.restore_from_trash_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Restaurer'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: AppColors.danger,
+                                      ),
+                                      onPressed: () async {
+                                        final ok = await _confirmWithAdminCode(
+                                          context,
+                                          title: 'Supprimer définitivement ?',
+                                          description:
+                                              'Le salon « ${salon.name} » et toutes ses données seront effacés définitivement. Entrez le code admin pour confirmer.',
+                                          confirmLabel: 'Supprimer',
+                                        );
+                                        if (!ok || !context.mounted) return;
+                                        final deleted = controller
+                                            .deleteSalonPermanently(
+                                          salon.id,
+                                          adminPassword: _lastVerifiedAdminCode,
+                                        );
+                                        _lastVerifiedAdminCode = '';
+                                        if (deleted && context.mounted) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Salon « ${salon.name} » supprimé définitivement.',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(
+                                        Icons.delete_forever_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Supprimer'),
+                                    ),
+                                  ]
+                                : [
+                                    FilledButton.tonal(
+                                      onPressed: () => controller
+                                          .extendSalonSubscription(
+                                            salon.id,
+                                            30,
+                                          ),
+                                      child: const Text('+30j'),
+                                    ),
+                                    OutlinedButton(
+                                      onPressed: () =>
+                                          _showPlanSheet(context, salon),
+                                      child: const Text('Abonnement'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: () =>
+                                          _showResetManagerPasswordDialog(
+                                            context,
+                                            salon,
+                                          ),
+                                      icon: const Icon(
+                                        Icons.key_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('MDP'),
+                                    ),
+                                    OutlinedButton(
+                                      onPressed: () =>
+                                          controller.expireSalonNow(salon.id),
+                                      child: const Text('Expirer'),
+                                    ),
+                                    OutlinedButton(
+                                      onPressed: () => controller
+                                          .toggleSalonActive(salon.id),
+                                      child: Text(
+                                        salon.isActive
+                                            ? 'Suspendre'
+                                            : 'Réactiver',
+                                      ),
+                                    ),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: AppColors.danger,
+                                      ),
+                                      onPressed: () async {
+                                        final ok = await _confirmWithAdminCode(
+                                          context,
+                                          title: 'Envoyer dans la corbeille ?',
+                                          description:
+                                              'Le salon « ${salon.name} » sera suspendu et déplacé dans la corbeille. Vous pourrez le restaurer plus tard.',
+                                          confirmLabel: 'Mettre en corbeille',
+                                        );
+                                        if (!ok || !context.mounted) return;
+                                        _lastVerifiedAdminCode = '';
+                                        controller.moveSalonToTrash(salon.id);
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              '« ${salon.name} » déplacé dans la corbeille.',
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Corbeille'),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => controller
+                                          .openSalonAsSuperAdmin(salon.id),
+                                      child: const Text('Ouvrir'),
+                                    ),
+                                  ],
                           ),
                         ],
                       ),

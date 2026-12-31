@@ -565,6 +565,87 @@ class SaleRecord {
   }
 }
 
+class ActivityLogEntry {
+  const ActivityLogEntry({
+    required this.id,
+    required this.action,
+    required this.actor,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String action;
+  final String actor;
+  final DateTime createdAt;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'action': action,
+    'actor': actor,
+    'createdAt': createdAt.toIso8601String(),
+  };
+
+  factory ActivityLogEntry.fromJson(Map<String, dynamic> json) {
+    return ActivityLogEntry(
+      id: json['id'] as String? ?? '',
+      action: json['action'] as String? ?? '',
+      actor: json['actor'] as String? ?? 'Gérant',
+      createdAt: json['createdAt'] is String
+          ? (DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now())
+          : DateTime.now(),
+    );
+  }
+}
+
+class AppointmentRecord {
+  const AppointmentRecord({
+    required this.id,
+    required this.clientName,
+    this.phone = '',
+    required this.serviceName,
+    required this.timeLabel,
+    this.isDone = false,
+  });
+
+  final String id;
+  final String clientName;
+  final String phone;
+  final String serviceName;
+  final String timeLabel;
+  final bool isDone;
+
+  AppointmentRecord copyWith({bool? isDone}) {
+    return AppointmentRecord(
+      id: id,
+      clientName: clientName,
+      phone: phone,
+      serviceName: serviceName,
+      timeLabel: timeLabel,
+      isDone: isDone ?? this.isDone,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'clientName': clientName,
+    if (phone.isNotEmpty) 'phone': phone,
+    'serviceName': serviceName,
+    'timeLabel': timeLabel,
+    'isDone': isDone,
+  };
+
+  factory AppointmentRecord.fromJson(Map<String, dynamic> json) {
+    return AppointmentRecord(
+      id: json['id'] as String,
+      clientName: json['clientName'] as String? ?? '',
+      phone: json['phone'] as String? ?? '',
+      serviceName: json['serviceName'] as String? ?? '',
+      timeLabel: json['timeLabel'] as String? ?? '',
+      isDone: json['isDone'] as bool? ?? false,
+    );
+  }
+}
+
 class ExpenseRecord {
   const ExpenseRecord({
     required this.id,
@@ -666,6 +747,7 @@ class SalonTenant {
     required this.brandColorValue,
     required this.logoKey,
     this.logoBase64,
+    this.specialtyKeys = const [],
     required this.managerPin,
     this.managerPhone = '',
     required this.isActive,
@@ -678,10 +760,16 @@ class SalonTenant {
     required this.expenses,
     this.stock = const [],
     this.staffMembers = const [],
+    this.appointments = const [],
+    this.activityLogs = const [],
+    this.dailyRevenueGoalFcfa = 0,
+    this.managerQuickPin = '',
     this.paymentSettings = const PaymentSettings(),
     this.isDemoData = false,
     required this.nextMemberNumber,
     this.adminNote = '',
+    this.isDeleted = false,
+    this.deletedAt,
   });
 
   /// Self-customizable by the salon manager.
@@ -696,6 +784,7 @@ class SalonTenant {
 
   /// Optional custom imported logo encoded as Base64 bytes (works offline).
   final String? logoBase64;
+  final List<String> specialtyKeys;
   final String managerPin;
   final String managerPhone;
 
@@ -704,6 +793,8 @@ class SalonTenant {
   final SubscriptionPlan plan;
   final DateTime subscriptionExpiresAt;
   final String adminNote;
+  final bool isDeleted;
+  final DateTime? deletedAt;
 
   /// Salon operations.
   final LoyaltyRules rules;
@@ -713,6 +804,10 @@ class SalonTenant {
   final List<ExpenseRecord> expenses;
   final List<StockItem> stock;
   final List<String> staffMembers;
+  final List<AppointmentRecord> appointments;
+  final List<ActivityLogEntry> activityLogs;
+  final int dailyRevenueGoalFcfa;
+  final String managerQuickPin;
   final PaymentSettings paymentSettings;
   final bool isDemoData;
   final int nextMemberNumber;
@@ -758,12 +853,16 @@ class SalonTenant {
     String? logoKey,
     String? logoBase64,
     bool clearLogoBase64 = false,
+    List<String>? specialtyKeys,
     String? managerPin,
     String? managerPhone,
     bool? isActive,
     SubscriptionPlan? plan,
     DateTime? subscriptionExpiresAt,
     String? adminNote,
+    bool? isDeleted,
+    DateTime? deletedAt,
+    bool clearDeletedAt = false,
     LoyaltyRules? rules,
     List<ServiceItem>? services,
     List<ClientProfile>? clients,
@@ -771,6 +870,10 @@ class SalonTenant {
     List<ExpenseRecord>? expenses,
     List<StockItem>? stock,
     List<String>? staffMembers,
+    List<AppointmentRecord>? appointments,
+    List<ActivityLogEntry>? activityLogs,
+    int? dailyRevenueGoalFcfa,
+    String? managerQuickPin,
     PaymentSettings? paymentSettings,
     bool? isDemoData,
     int? nextMemberNumber,
@@ -785,6 +888,7 @@ class SalonTenant {
       brandColorValue: brandColorValue ?? this.brandColorValue,
       logoKey: logoKey ?? this.logoKey,
       logoBase64: clearLogoBase64 ? null : (logoBase64 ?? this.logoBase64),
+      specialtyKeys: specialtyKeys ?? this.specialtyKeys,
       managerPin: managerPin ?? this.managerPin,
       managerPhone: managerPhone ?? this.managerPhone,
       isActive: isActive ?? this.isActive,
@@ -792,6 +896,8 @@ class SalonTenant {
       subscriptionExpiresAt:
           subscriptionExpiresAt ?? this.subscriptionExpiresAt,
       adminNote: adminNote ?? this.adminNote,
+      isDeleted: isDeleted ?? this.isDeleted,
+      deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
       rules: rules ?? this.rules,
       services: services ?? this.services,
       clients: clients ?? this.clients,
@@ -799,6 +905,10 @@ class SalonTenant {
       expenses: expenses ?? this.expenses,
       stock: stock ?? this.stock,
       staffMembers: staffMembers ?? this.staffMembers,
+      appointments: appointments ?? this.appointments,
+      activityLogs: activityLogs ?? this.activityLogs,
+      dailyRevenueGoalFcfa: dailyRevenueGoalFcfa ?? this.dailyRevenueGoalFcfa,
+      managerQuickPin: managerQuickPin ?? this.managerQuickPin,
       paymentSettings: paymentSettings ?? this.paymentSettings,
       isDemoData: isDemoData ?? this.isDemoData,
       nextMemberNumber: nextMemberNumber ?? this.nextMemberNumber,
@@ -815,12 +925,15 @@ class SalonTenant {
     'brandColorValue': brandColorValue,
     'logoKey': logoKey,
     'logoBase64': logoBase64,
+    if (specialtyKeys.isNotEmpty) 'specialtyKeys': specialtyKeys,
     'managerPin': managerPin,
     'managerPhone': managerPhone,
     'isActive': isActive,
     'plan': plan.name,
     'subscriptionExpiresAt': subscriptionExpiresAt.toIso8601String(),
     'adminNote': adminNote,
+    if (isDeleted) 'isDeleted': true,
+    if (deletedAt != null) 'deletedAt': deletedAt!.toIso8601String(),
     'rules': rules.toJson(),
     'services': services.map((e) => e.toJson()).toList(),
     'clients': clients.map((e) => e.toJson()).toList(),
@@ -828,6 +941,12 @@ class SalonTenant {
     'expenses': expenses.map((e) => e.toJson()).toList(),
     'stock': stock.map((e) => e.toJson()).toList(),
     if (staffMembers.isNotEmpty) 'staffMembers': staffMembers,
+    if (appointments.isNotEmpty)
+      'appointments': appointments.map((e) => e.toJson()).toList(),
+    if (activityLogs.isNotEmpty)
+      'activityLogs': activityLogs.map((e) => e.toJson()).toList(),
+    if (dailyRevenueGoalFcfa > 0) 'dailyRevenueGoalFcfa': dailyRevenueGoalFcfa,
+    if (managerQuickPin.isNotEmpty) 'managerQuickPin': managerQuickPin,
     'paymentSettings': paymentSettings.toJson(),
     'isDemoData': isDemoData,
     'nextMemberNumber': nextMemberNumber,
@@ -846,6 +965,10 @@ class SalonTenant {
       brandColorValue: json['brandColorValue'] as int? ?? 0xFF2B211B,
       logoKey: json['logoKey'] as String? ?? 'scissors',
       logoBase64: json['logoBase64'] as String?,
+      specialtyKeys: (json['specialtyKeys'] as List<dynamic>? ?? [])
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
       managerPin: json['managerPin'] as String? ?? '',
       managerPhone: json['managerPhone'] as String? ?? '',
       isActive: json['isActive'] as bool? ?? true,
@@ -854,6 +977,10 @@ class SalonTenant {
           ? DateTime.parse(expiryRaw)
           : defaultExpiry,
       adminNote: json['adminNote'] as String? ?? '',
+      isDeleted: json['isDeleted'] as bool? ?? false,
+      deletedAt: json['deletedAt'] is String
+          ? DateTime.tryParse(json['deletedAt'] as String)
+          : null,
       rules: LoyaltyRules.fromJson(
         (json['rules'] as Map<String, dynamic>?) ?? const {},
       ),
@@ -876,6 +1003,14 @@ class SalonTenant {
           .map((e) => e.toString().trim())
           .where((e) => e.isNotEmpty)
           .toList(),
+      appointments: (json['appointments'] as List<dynamic>? ?? [])
+          .map((e) => AppointmentRecord.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      activityLogs: (json['activityLogs'] as List<dynamic>? ?? [])
+          .map((e) => ActivityLogEntry.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      dailyRevenueGoalFcfa: (json['dailyRevenueGoalFcfa'] as num?)?.toInt() ?? 0,
+      managerQuickPin: (json['managerQuickPin'] as String? ?? '').trim(),
       paymentSettings: PaymentSettings.fromJson(
         json['paymentSettings'] as Map<String, dynamic>?,
       ),

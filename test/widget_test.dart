@@ -224,7 +224,7 @@ void main() {
     await tester.pumpWidget(SalonFideliteApp(controller: controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('Heure du téléphone invalide'), findsOneWidget);
+    expect(find.text('Date et heure à vérifier'), findsOneWidget);
 
     controller.resetClockCheck();
     await tester.pumpAndSettle();

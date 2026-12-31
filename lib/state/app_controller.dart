@@ -252,7 +252,111 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool _staffMode = false;
+  bool get isStaffMode => _staffMode;
+
+  void _appendActivityLog(String action) {
+    final entry = ActivityLogEntry(
+      id: 'log-${DateTime.now().microsecondsSinceEpoch}',
+      action: action,
+      actor: _staffMode ? 'Employé' : 'Gérant',
+      createdAt: DateTime.now(),
+    );
+    _updateActiveSalon(
+      (s) => s.copyWith(
+        activityLogs: [entry, ...s.activityLogs].take(100).toList(),
+      ),
+    );
+  }
+
+  void setStaffMode(bool enabled) {
+    if (_staffMode == enabled) return;
+    _staffMode = enabled;
+    _appendActivityLog(
+      enabled ? 'Activation du mode employé' : 'Retour en mode gérant',
+    );
+    notifyListeners();
+  }
+
+  bool updateManagerQuickPin(String pin) {
+    if (_staffMode) return false;
+    final cleaned = pin.trim();
+    if (cleaned.isNotEmpty && !RegExp(r'^\d{4}$').hasMatch(cleaned)) {
+      return false;
+    }
+    _updateActiveSalon((s) => s.copyWith(managerQuickPin: cleaned));
+    _appendActivityLog(
+      cleaned.isEmpty
+          ? 'Suppression du code PIN rapide gérant'
+          : 'Mise à jour du code PIN rapide gérant',
+    );
+    return true;
+  }
+
+  bool verifyManagerUnlock(String input) {
+    final entered = input.trim();
+    if (entered.isEmpty) {
+      return activeSalon.managerPin.trim().isEmpty &&
+          activeSalon.managerQuickPin.trim().isEmpty;
+    }
+    final quickPin = activeSalon.managerQuickPin.trim();
+    final fullPin = activeSalon.managerPin.trim();
+    if (quickPin.isNotEmpty && entered == quickPin) return true;
+    if (fullPin.isNotEmpty && entered == fullPin) return true;
+    return false;
+  }
+
+  void updateDailyRevenueGoal(int goalFcfa) {
+    if (_staffMode) return;
+    final safeGoal = goalFcfa < 0 ? 0 : goalFcfa;
+    _updateActiveSalon((s) => s.copyWith(dailyRevenueGoalFcfa: safeGoal));
+    _appendActivityLog('Objectif du jour défini : $safeGoal FCFA');
+  }
+
+  void addAppointment({
+    required String clientName,
+    String phone = '',
+    required String serviceName,
+    required String timeLabel,
+  }) {
+    final name = clientName.trim();
+    if (name.isEmpty) return;
+    final record = AppointmentRecord(
+      id: 'rdv-${DateTime.now().millisecondsSinceEpoch}',
+      clientName: name,
+      phone: phone.trim(),
+      serviceName: serviceName.trim().isEmpty
+          ? 'Prestation'
+          : serviceName.trim(),
+      timeLabel: timeLabel.trim().isEmpty ? 'Aujourd’hui' : timeLabel.trim(),
+    );
+    _updateActiveSalon(
+      (s) => s.copyWith(appointments: [record, ...s.appointments]),
+    );
+  }
+
+  void toggleAppointmentDone(String appointmentId) {
+    _updateActiveSalon(
+      (s) => s.copyWith(
+        appointments: s.appointments
+            .map((a) => a.id == appointmentId ? a.copyWith(isDone: !a.isDone) : a)
+            .toList(),
+      ),
+    );
+  }
+
+  void deleteAppointment(String appointmentId) {
+    _updateActiveSalon(
+      (s) => s.copyWith(
+        appointments: s.appointments
+            .where((a) => a.id != appointmentId)
+            .toList(),
+      ),
+    );
+  }
+
   void updateStaffMembers(List<String> members) {
+    if (_staffMode) return;
     final cleaned = members
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
@@ -260,6 +364,7 @@ class AppController extends ChangeNotifier {
         .take(50)
         .toList();
     _updateActiveSalon((s) => s.copyWith(staffMembers: cleaned));
+    _appendActivityLog('Mise à jour de l’équipe (${cleaned.length})');
   }
 
   /// Exports the active salon as a self-contained JSON backup string.
@@ -274,6 +379,7 @@ class AppController extends ChangeNotifier {
   /// Restores the active salon data from a JSON backup created by
   /// [exportActiveSalonBackupJson]. Preserves the current salon ID & billing status.
   bool importActiveSalonBackupJson(String rawJson) {
+    if (_staffMode) return false;
     try {
       final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
       final salonJson = decoded['salon'] as Map<String, dynamic>?;
@@ -533,6 +639,7 @@ class AppController extends ChangeNotifier {
     required int brandColorValue,
     required String logoKey,
     String? logoBase64,
+    List<String> specialtyKeys = const [],
     required String managerPin,
     String managerPhone = '',
   }) {
@@ -554,6 +661,7 @@ class AppController extends ChangeNotifier {
       brandColorValue: brandColorValue,
       logoKey: logoKey,
       logoBase64: logoBase64,
+      specialtyKeys: specialtyKeys,
       managerPin: managerPin.trim(),
       managerPhone: managerPhone.trim(),
       isActive: true,
@@ -806,6 +914,65 @@ class AppController extends ChangeNotifier {
     _persist();
   }
 
+  bool verifySuperAdminPassword(String password) {
+    final trimmed = password.trim();
+    if (trimmed.isEmpty) return false;
+    if (_db.superAdminPasswordHash.isEmpty) return false;
+    return localHash(trimmed) == _db.superAdminPasswordHash;
+  }
+
+  /// Sends a salon to the trash (soft delete). It can be restored later.
+  void moveSalonToTrash(String salonId) {
+    if (!isSuperAdmin) return;
+    final updated = _db.salons.map((s) {
+      if (s.id != salonId) return s;
+      return s.copyWith(
+        isActive: false,
+        isDeleted: true,
+        deletedAt: DateTime.now(),
+      );
+    }).toList();
+    _db = _db.copyWith(salons: updated);
+    notifyListeners();
+    _persist();
+  }
+
+  /// Restores a salon from the trash back into active management.
+  void restoreSalonFromTrash(String salonId) {
+    if (!isSuperAdmin) return;
+    final updated = _db.salons.map((s) {
+      if (s.id != salonId) return s;
+      return s.copyWith(
+        isActive: true,
+        isDeleted: false,
+        clearDeletedAt: true,
+      );
+    }).toList();
+    _db = _db.copyWith(salons: updated);
+    notifyListeners();
+    _persist();
+  }
+
+  /// Permanently deletes a salon after verifying the Super Admin code.
+  bool deleteSalonPermanently(
+    String salonId, {
+    required String adminPassword,
+  }) {
+    if (!isSuperAdmin) return false;
+    if (_db.superAdminPasswordHash.isNotEmpty &&
+        !verifySuperAdminPassword(adminPassword)) {
+      return false;
+    }
+    final remaining = _db.salons.where((s) => s.id != salonId).toList();
+    final nextActive = _db.activeSalonId == salonId
+        ? (remaining.isNotEmpty ? remaining.first.id : '')
+        : _db.activeSalonId;
+    _db = _db.copyWith(salons: remaining, activeSalonId: nextActive);
+    notifyListeners();
+    _persist();
+    return true;
+  }
+
   /// Super Admin resets a salon manager's forgotten password remotely/locally.
   bool resetManagerPassword({
     required String salonId,
@@ -885,8 +1052,10 @@ class AppController extends ChangeNotifier {
     required String logoKey,
     String? logoBase64,
     bool clearLogoBase64 = false,
+    List<String>? specialtyKeys,
     required String managerPin,
   }) {
+    if (_staffMode) return;
     _updateActiveSalon(
       (s) => s.copyWith(
         name: name.trim().isEmpty ? s.name : name.trim(),
@@ -899,13 +1068,16 @@ class AppController extends ChangeNotifier {
         logoKey: logoKey,
         logoBase64: logoBase64,
         clearLogoBase64: clearLogoBase64,
+        specialtyKeys: specialtyKeys,
         managerPin: managerPin.trim().isEmpty ? s.managerPin : managerPin.trim(),
       ),
     );
   }
 
   void updateLoyaltyRules(LoyaltyRules rules) {
+    if (_staffMode) return;
     _updateActiveSalon((s) => s.copyWith(rules: rules));
+    _appendActivityLog('Modification des règles de fidélité');
   }
 
   void upsertService({
@@ -915,6 +1087,7 @@ class AppController extends ChangeNotifier {
     required int durationMinutes,
     int? pointsOverride,
   }) {
+    if (_staffMode) return;
     _updateActiveSalon((s) {
       final services = [...s.services];
       if (existingId != null) {
