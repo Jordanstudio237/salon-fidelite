@@ -835,9 +835,9 @@ class _SettingsTabState extends State<SettingsTab> {
                 const Divider(indent: 16, endIndent: 16),
                 ListTile(
                   leading: const Icon(Icons.backup_outlined),
-                  title: const Text('Exporter / Importer sauvegarde (JSON)'),
+                  title: const Text('Sauvegarder ou restaurer mes données'),
                   subtitle: const Text(
-                    'Copie complète de vos clients, ventes, stock et règles.',
+                    'Gardez une copie de vos clients, ventes et stock en cas de changement de téléphone.',
                     style: TextStyle(fontSize: 12),
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
@@ -861,68 +861,99 @@ class _SettingsTabState extends State<SettingsTab> {
                             20,
                             MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const Text(
-                                'Sauvegarde locale JSON',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
+                          child: SingleChildScrollView(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Text(
+                                  'Sauvegarde de mes données',
+                                  style: TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 10),
-                              ElevatedButton.icon(
-                                onPressed: () async {
-                                  final json = widget.controller
-                                      .exportActiveSalonBackupJson();
-                                  await Clipboard.setData(
-                                    ClipboardData(text: json),
-                                  );
-                                  if (!sheetCtx.mounted) return;
-                                  Navigator.of(sheetCtx).pop();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Sauvegarde JSON copiée dans le presse-papiers !',
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.copy_rounded),
-                                label: const Text('Copier la sauvegarde JSON'),
-                              ),
-                              const SizedBox(height: 14),
-                              TextField(
-                                controller: importCtrl,
-                                maxLines: 4,
-                                decoration: const InputDecoration(
-                                  labelText: 'Restaurer (coller le JSON ici)',
+                                const SizedBox(height: 6),
+                                const Text(
+                                  'Appuyez sur « Copier ma sauvegarde » puis collez-la dans vos Notes ou sur votre WhatsApp privé pour la garder en sécurité.',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.45,
+                                    color: AppColors.textSecondary,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 10),
-                              OutlinedButton.icon(
-                                onPressed: () {
-                                  final ok = widget.controller
-                                      .importActiveSalonBackupJson(
-                                    importCtrl.text,
-                                  );
-                                  Navigator.of(sheetCtx).pop();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        ok
-                                            ? 'Données restaurées avec succès !'
-                                            : 'JSON invalide — restauration annulée.',
+                                const SizedBox(height: 14),
+                                ElevatedButton.icon(
+                                  onPressed: () async {
+                                    final backup = widget.controller
+                                        .exportActiveSalonBackupJson();
+                                    await Clipboard.setData(
+                                      ClipboardData(text: backup),
+                                    );
+                                    if (!sheetCtx.mounted) return;
+                                    Navigator.of(sheetCtx).pop();
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Sauvegarde copiée ! Collez-la dans vos Notes ou votre WhatsApp privé.',
+                                        ),
                                       ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.restore_rounded),
-                                label: const Text('Restaurer cette sauvegarde'),
-                              ),
-                            ],
+                                    );
+                                  },
+                                  icon: const Icon(Icons.copy_rounded),
+                                  label: const Text('Copier ma sauvegarde'),
+                                ),
+                                const SizedBox(height: 20),
+                                const Divider(),
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'Vous changez de téléphone ?',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Collez ci-dessous le texte de votre ancienne sauvegarde pour récupérer vos informations.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    height: 1.4,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: importCtrl,
+                                  maxLines: 3,
+                                  decoration: const InputDecoration(
+                                    hintText:
+                                        'Collez ici le texte de votre sauvegarde...',
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    final ok = widget.controller
+                                        .importActiveSalonBackupJson(
+                                      importCtrl.text,
+                                    );
+                                    Navigator.of(sheetCtx).pop();
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          ok
+                                              ? 'Vos données ont été restaurées !'
+                                              : 'Sauvegarde non reconnue — vérifiez que vous avez collé tout le texte.',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.restore_rounded),
+                                  label: const Text('Restaurer mes données'),
+                                ),
+                              ],
+                            ),
                           ),
                         );
                       },

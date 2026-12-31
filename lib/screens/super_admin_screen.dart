@@ -762,7 +762,7 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Met à jour Firestore (app_config/release) pour notifier tous les salons.',
+                      'Permet de notifier tous les salons qu’une nouvelle version est disponible.',
                       style: TextStyle(
                         fontSize: 12.5,
                         color: AppColors.textSecondary,
@@ -862,7 +862,7 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
                                 ScaffoldMessenger.of(sheetCtx).showSnackBar(
                                   const SnackBar(
                                     content: Text(
-                                      'Publication impossible (vérifiez la connexion Super Admin Firebase).',
+                                      'Publication impossible pour le moment. Vérifiez votre connexion administrateur.',
                                     ),
                                   ),
                                 );

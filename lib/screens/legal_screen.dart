@@ -1,12 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../services/app_update_service.dart';
 import '../services/brand_helpers.dart';
 import '../theme/dynamic_theme.dart';
 
 enum LegalDocTab { privacy, terms, about }
 
-/// Displays SalonFidèle's comprehensive Privacy Policy, Terms of Use (CGU),
-/// and About section (including developer attribution: Jordan Noussi).
+/// Displays SalonFidèle's full, long-form Privacy Policy, Terms of Use (CGU),
+/// and About section without exposing internal technical or security details.
 class LegalScreen extends StatefulWidget {
   const LegalScreen({
     super.key,
@@ -52,7 +53,7 @@ class _LegalScreenState extends State<LegalScreen> {
               .where(
                 (s) =>
                     s.title.toLowerCase().contains(q) ||
-                    s.body.toLowerCase().contains(q),
+                    s.paragraphs.any((p) => p.toLowerCase().contains(q)),
               )
               .toList();
 
@@ -100,7 +101,7 @@ class _LegalScreenState extends State<LegalScreen> {
                 controller: _searchCtrl,
                 onChanged: (v) => setState(() => _query = v),
                 decoration: InputDecoration(
-                  hintText: 'Rechercher un article...',
+                  hintText: 'Rechercher dans le document...',
                   prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   suffixIcon: _query.isEmpty
                       ? null
@@ -117,75 +118,95 @@ class _LegalScreenState extends State<LegalScreen> {
           Expanded(
             child: _tab == LegalDocTab.about
                 ? _buildAboutView(context)
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-                    itemCount: filtered.length + 1,
-                    itemBuilder: (context, index) {
-                      if (index == 0) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Card(
-                            color: AppColors.surfaceWarm,
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Text(
-                                _tab == LegalDocTab.privacy
-                                    ? 'Dernière mise à jour : Décembre 2026 • Version 2.0\nCe document détaille la collecte, la protection, l’hébergement et vos droits sur vos données dans SalonFidèle (conforme aux principes du RGPD et à la loi camerounaise n°2010/012).'
-                                    : 'Dernière mise à jour : Décembre 2026 • Version 2.0\nLes présentes Conditions Générales d’Utilisation encadrent l’accès au logiciel SaaS SalonFidèle pour les gérants de salons, instituts et leurs équipes.',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  height: 1.45,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-                      final section = filtered[index - 1];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Card(
-                          child: ExpansionTile(
-                            initiallyExpanded: index <= 2 || q.isNotEmpty,
-                            tilePadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 4,
-                            ),
-                            childrenPadding: const EdgeInsets.fromLTRB(
-                              16,
-                              0,
-                              16,
-                              16,
-                            ),
-                            title: Text(
-                              section.title,
-                              style: const TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            children: [
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  section.body,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    height: 1.55,
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                : _buildDocumentView(filtered),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDocumentView(List<_LegalSection> sections) {
+    final isPrivacy = _tab == LegalDocTab.privacy;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
+      children: [
+        Text(
+          isPrivacy
+              ? 'Politique de confidentialité de SalonFidèle'
+              : 'Conditions Générales d’Utilisation de SalonFidèle',
+          style: const TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
+            height: 1.25,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          isPrivacy
+              ? 'Dernière mise à jour : Décembre 2026 • Version 3.0'
+              : 'Dernière mise à jour : Décembre 2026 • Version 3.0',
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          isPrivacy
+              ? 'La confiance que vous accordez à SalonFidèle est essentielle pour nous. La présente Politique de confidentialité a pour objectif de vous expliquer, dans un langage clair et accessible, quelles informations sont recueillies lorsque vous utilisez notre application et nos services associés, pourquoi elles sont nécessaires, comment elles sont protégées et de quels droits vous disposez pour les maîtriser.'
+              : 'Bienvenue sur SalonFidèle. Les présentes Conditions Générales d’Utilisation (ci-après les « CGU ») définissent les règles applicables à l’accès et à l’utilisation de notre plateforme par les professionnels de la coiffure, de la beauté, du bien-être et leurs équipes. Nous vous invitons à lire ce document attentivement avant d’utiliser le service.',
+          style: const TextStyle(
+            fontSize: 14.5,
+            height: 1.65,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 22),
+        if (sections.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 32),
+            child: Text(
+              'Aucun article ne correspond à votre recherche.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
+          ),
+        for (final section in sections) ...[
+          const Divider(height: 36),
+          Text(
+            section.title,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              height: 1.3,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (final paragraph in section.paragraphs) ...[
+            Text(
+              paragraph,
+              style: const TextStyle(
+                fontSize: 14.5,
+                height: 1.65,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ],
+        const Divider(height: 36),
+        Text(
+          'SalonFidèle • Édité par Jordan Noussi',
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textSecondary,
+          ),
+        ),
+      ],
     );
   }
 
@@ -218,7 +239,7 @@ class _LegalScreenState extends State<LegalScreen> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Version 1.0 • Plateforme SaaS',
+                  'Version ${AppReleaseInfo.currentVersionName} • Service professionnel',
                   style: TextStyle(
                     fontSize: 13,
                     color: AppColors.textSecondary,
@@ -230,7 +251,7 @@ class _LegalScreenState extends State<LegalScreen> {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13.5,
-                    height: 1.48,
+                    height: 1.5,
                     color: AppColors.textPrimary,
                   ),
                 ),
@@ -252,13 +273,13 @@ class _LegalScreenState extends State<LegalScreen> {
               ),
               const Divider(indent: 16, endIndent: 16),
               const ListTile(
-                leading: Icon(Icons.shield_outlined),
+                leading: Icon(Icons.verified_user_outlined),
                 title: Text(
-                  'Protection des données',
+                  'Confidentialité & Protection',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
-                  'Chiffrement HTTPS/TLS, Firebase Auth & mode hors-ligne sécurisé',
+                  'Vos données sont traitées avec soin selon les standards professionnels en vigueur.',
                 ),
               ),
               const Divider(indent: 16, endIndent: 16),
@@ -272,7 +293,7 @@ class _LegalScreenState extends State<LegalScreen> {
                 trailing: const Icon(Icons.open_in_new_rounded, size: 18),
                 onTap: () => openSupportWhatsApp(
                   message:
-                      'Bonjour Jordan Noussi, je vous contacte depuis « À propos » de SalonFidèle.',
+                      'Bonjour, je vous contacte depuis « À propos » de SalonFidèle.',
                   phoneRaw: widget.supportWhatsApp,
                 ),
               ),
@@ -285,97 +306,156 @@ class _LegalScreenState extends State<LegalScreen> {
 }
 
 class _LegalSection {
-  const _LegalSection(this.title, this.body);
+  const _LegalSection(this.title, this.paragraphs);
   final String title;
-  final String body;
+  final List<String> paragraphs;
 }
 
 const List<_LegalSection> _privacySections = [
   _LegalSection(
-    'Article 1 — Objet et champ d’application',
-    'La présente Politique de confidentialité explique de manière claire et transparente comment la plateforme SaaS SalonFidèle (« l’Application »), éditée et développée par Jordan Noussi, collecte, utilise, stocke, synchronise, protège et supprime les données à caractère personnel des gérants de salons, instituts de beauté, barbershops, employés autorisés et clients finaux inscrits via un salon partenaire.\n\nEn créant un compte salon ou en utilisant l’Application, l’utilisateur reconnaît avoir pris connaissance de l’intégralité de la présente politique et l’accepter sans réserve.',
+    '1. Qui sommes-nous et que couvre cette politique ?',
+    [
+      'SalonFidèle est une application professionnelle éditée et développée par Jordan Noussi, dédiée à la gestion quotidienne et à la fidélisation de la clientèle des salons de coiffure, barbershops, instituts de beauté et espaces de soins.',
+      'La présente politique s’applique à l’ensemble des services fournis sous la marque SalonFidèle, incluant l’application mobile destinée aux gérants et la carte de fidélité numérique accessible aux clients via QR Code. Elle décrit nos engagements vis-à-vis de vous en matière de respect de la vie privée et de transparence.',
+      'Lorsque vous créez un compte pour votre salon, vous êtes invité à prendre connaissance de cette politique et à l’accepter avant d’utiliser la plateforme.',
+    ],
   ),
   _LegalSection(
-    'Article 2 — Responsable de traitement & Sous-traitants',
-    '• Éditeur de la plateforme SaaS : Jordan Noussi (contact WhatsApp support officiel intégré à l’Application).\n• Pour les données des clients finaux d’un salon (nom, surnom, téléphone partiel, visites, points, préférences) : le gérant du salon concerné agit en qualité de responsable de traitement auprès de sa clientèle, tandis que SalonFidèle agit comme sous-traitant technique.\n• Hébergement et services cloud : Google Firebase (Authentication, Cloud Firestore, Hosting) soumis aux normes internationales de sécurité ISO 27001 et SOC 2.',
+    '2. Rôles respectifs concernant les données',
+    [
+      'Concernant les informations relatives à votre compte professionnel (nom de votre établissement, coordonnées de contact, préférences d’affichage et suivi de votre abonnement), SalonFidèle agit en tant que responsable du traitement.',
+      'Concernant les fiches clients que vous enregistrez dans votre espace (nom, prénom, préférences de prestations, historique de visites, points et récompenses), votre salon demeure le responsable principal auprès de sa propre clientèle. SalonFidèle agit alors comme prestataire de service afin de stocker et restituer ces informations selon vos instructions.',
+      'Nous nous appuyons également sur des prestataires d’hébergement et de services numériques reconnus à l’échelle internationale, soumis à des engagements stricts de confidentialité et de conformité.',
+    ],
   ),
   _LegalSection(
-    'Article 3 — Catégories de données collectées',
-    'Nous appliquons le principe strict de minimisation des données :\n1. Données du compte salon : nom du salon/institut, ville/quartier, secteur d’activité, numéro de téléphone WhatsApp (identifiant), mot de passe haché/géré par Firebase Auth, préférences visuelles (couleur, logo).\n2. Données des clients fidèles : nom ou prénom, surnom optionnel, téléphone optionnel (un client peut être enregistré sans numéro), note de préférence de prestation, code membre unique, historique de visites, points, récompenses, parrainages et membres famille rattachés.\n3. Données de gestion : prestations et tarifs en FCFA, encaissements, dépenses, stock et alertes de rupture.\n4. Données techniques et de sécurité : horodatage monotone anti-fraude (lastSeenAt), compteur de tentatives de connexion échouées (anti-bruteforce), statut d’abonnement (bail signé hors-ligne) et file de synchronisation locale.',
+    '3. Quelles informations sont collectées ?',
+    [
+      'Nous limitons la collecte aux informations strictement utiles au bon fonctionnement de votre activité quotidienne. Nous ne demandons jamais d’informations superflues ou sans rapport avec l’usage du service.',
+      'Informations relatives au salon : lorsque vous ouvrez un compte, nous recueillons le nom commercial de votre établissement, votre ville ou quartier, votre secteur d’activité, votre numéro de téléphone professionnel, ainsi que vos préférences visuelles (couleur principale et logo). Si vous choisissez d’indiquer votre emplacement sur la carte, les coordonnées associées sont enregistrées afin de faciliter l’orientation de vos clients.',
+      'Informations relatives aux clients fidèles : selon ce que vous choisissez de saisir, une fiche client peut contenir un prénom ou un nom, un surnom éventuel, un numéro de téléphone facultatif, une note de préférence, un code de carte fidélité, l’historique des visites, le solde de points et les membres de la famille rattachés.',
+      'Informations de gestion courante : l’application conserve également la liste de vos prestations et tarifs, vos encaissements, vos dépenses, votre stock de produits et, si vous l’activez, les prénoms de vos collaborateurs afin d’assurer le suivi de votre activité.',
+      'Informations nécessaires à la continuité et au support : certaines informations techniques générales liées au fonctionnement du compte et de la synchronisation sont traitées dans le seul but de garantir la fiabilité du service, de prévenir les usages abusifs et d’assurer l’assistance clientèle.',
+    ],
   ),
   _LegalSection(
-    'Article 4 — Finalités du traitement',
-    'Les données collectées sont utilisées exclusivement pour :\n• Créer, authentifier et sécuriser l’espace professionnel de chaque salon ;\n• Faire fonctionner le programme de fidélité (visites, points, remises, parrainage, famille) ;\n• Afficher le Pass VIP client via QR Code sans téléchargement d’application ;\n• Permettre la tenue de la caisse, du budget et du stock en FCFA ;\n• Assurer la continuité hors-ligne et la synchronisation cloud dès le retour du réseau ;\n• Gérer les abonnements, périodes d’essai gratuit de 30 jours et renouvellements ;\n• Prévenir les fraudes (doubles essais gratuits, force brute, recul d’horloge) ;\n• Fournir le support technique via WhatsApp et diffuser des annonces de service.',
+    '4. Pourquoi utilisons-nous ces informations ?',
+    [
+      'Les informations recueillies servent exclusivement à vous fournir les fonctionnalités de SalonFidèle et à améliorer votre expérience au quotidien. Elles permettent notamment de créer et gérer votre espace professionnel, d’enregistrer vos ventes, de suivre vos dépenses et de vous alerter lorsque votre stock est bas.',
+      'Elles sont également nécessaires pour faire fonctionner votre programme de fidélité (cumul de points, comptage de visites, récompenses offertes et parrainages), pour afficher votre carte fidélité numérique lorsqu’un client scanne votre QR Code et pour faciliter la prise de rendez-vous ou l’itinéraire vers votre salon.',
+      'Enfin, ces informations nous aident à assurer le suivi de votre abonnement, à vous informer des mises à jour importantes de l’application, à lutter contre la fraude ou les abus et à répondre rapidement à vos demandes via notre support WhatsApp.',
+    ],
   ),
   _LegalSection(
-    'Article 5 — Absence de vente de données & Publicité',
-    'SalonFidèle ne vend, ne loue et ne cède jamais les données personnelles des salons ni celles de leurs clients finaux à des tiers commerciaux, courtiers en données ou régies publicitaires externes.\n\nLes bannières d’information affichées occasionnellement dans l’espace gérant proviennent uniquement de l’administration officielle SalonFidèle (mises à jour, offres d’abonnement, conseils métiers) et ne reposent sur aucun pistage inter-sites.',
+    '5. Partage et absence de vente de vos données',
+    [
+      'SalonFidèle ne vend, ne loue et n’échange jamais vos données personnelles ni celles de vos clients à des fins publicitaires ou commerciales. Vos informations restent strictement réservées à l’usage de votre salon et à l’exploitation légitime du service.',
+      'Vos données ne peuvent être communiquées qu’à des prestataires techniques indispensables à l’hébergement et à la continuité du service, ou aux autorités compétentes si une obligation légale l’exige.',
+      'Les messages ou annonces qui peuvent apparaître occasionnellement dans l’application proviennent uniquement de l’équipe officielle SalonFidèle et concernent la vie du service, les nouveautés ou l’accompagnement des gérants.',
+    ],
   ),
   _LegalSection(
-    'Article 6 — Base légale & Consentement',
-    'Le traitement des données repose sur :\n• L’exécution du contrat SaaS conclu lors de l’inscription du gérant ;\n• Le consentement explicite matérialisé par les deux cases à cocher obligatoires lors de la création du compte ;\n• L’intérêt légitime lié à la sécurité de la plateforme et à la lutte contre la fraude ;\n• Le respect des obligations légales applicables en matière de protection des données (notamment la loi camerounaise n°2010/012 relative à la cybersécurité et à la cybercriminalité ainsi que les principes européens du RGPD).',
+    '6. Autorisations demandées sur votre appareil',
+    [
+      'Pour vous offrir un confort d’utilisation optimal, certaines fonctionnalités peuvent solliciter une autorisation ponctuelle de votre téléphone. Vous restez libre d’accepter ou de refuser chacune de ces autorisations à tout moment dans les réglages de votre appareil.',
+      'Localisation : utilisée uniquement lorsque vous choisissez volontairement d’indiquer l’emplacement de votre salon sur la carte. Elle n’est jamais suivie en arrière-plan.',
+      'Photos et galerie : utilisée uniquement si vous décidez d’importer le logo de votre salon depuis votre téléphone.',
+      'Connexion réseau : nécessaire pour sauvegarder vos informations à distance, afficher la carte et vérifier la disponibilité des mises à jour.',
+    ],
   ),
   _LegalSection(
-    'Article 7 — Stockage local hors-ligne (Offline-First)',
-    'Afin de fonctionner même en cas de coupure internet, l’Application enregistre une copie locale des données de travail dans le stockage interne de l’appareil (SharedPreferences et cache Firestore).\n\nEn mode hors-ligne, une file de synchronisation (sync_queue) horodatée avec identifiants uniques (UUID) met les modifications en attente et les transmet automatiquement vers Firebase Cloud dès le rétablissement de la connexion. Aucune donnée sensible (mot de passe Super Admin, données de démonstration) n’est embarquée dans le code source.',
+    '7. Utilisation hors connexion et conservation sur l’appareil',
+    [
+      'Parce que votre activité ne doit jamais s’arrêter en cas de coupure internet, SalonFidèle conserve une copie de travail de vos données directement sur votre téléphone. Cela vous permet de continuer à enregistrer vos clients et vos ventes normalement.',
+      'Dès que votre appareil retrouve une connexion stable, vos dernières modifications sont automatiquement transmises afin que votre espace reste à jour.',
+      'Si vous décidez de créer une copie de sauvegarde manuelle depuis les réglages, vous êtes responsable du lieu où vous choisissez de l’enregistrer ou de l’envoyer (par exemple dans vos notes privées ou votre messagerie personnelle).',
+    ],
   ),
   _LegalSection(
-    'Article 8 — Sécurité technique & Anti-intrusion',
-    'SalonFidèle met en œuvre des mesures de sécurité avancées :\n• Chiffrement systématique des communications réseau via HTTPS/TLS ;\n• Authentification sécurisée gérée par Firebase Authentication ;\n• Cloisonnement strict multi-salons via les règles de sécurité Firestore (firestore.rules, principe du refus par défaut) ;\n• Protection anti-force brute persistante et progressive (5 échecs : 30s, puis 2 min, 10 min et 30 min) ;\n• Messages d’erreur génériques empêchant l’énumération des comptes ;\n• Vérification d’intégrité du bail d’abonnement hors-ligne et détection du recul d’horloge ;\n• Désactivation de la sauvegarde Android non chiffrée (allowBackup="false").',
+    '8. Protection et sécurité de vos informations',
+    [
+      'Nous mettons en œuvre des mesures techniques et organisationnelles raisonnables et adaptées afin de préserver la confidentialité, l’intégrité et la disponibilité des données qui nous sont confiées contre tout accès non autorisé, perte accidentelle ou divulgation.',
+      'Chaque salon dispose d’un espace strictement séparé des autres établissements. De votre côté, nous vous recommandons vivement de choisir un mot de passe robuste, de ne pas le partager avec des personnes non autorisées et de vous déconnecter lorsque vous n’utilisez plus un appareil partagé.',
+      'Malgré tous nos efforts, aucun service numérique ne peut garantir un risque nul. Si vous constatez une activité inhabituelle sur votre compte, veuillez contacter immédiatement notre support.',
+    ],
   ),
   _LegalSection(
-    'Article 9 — Comptes famille & Données des mineurs',
-    'Les salons peuvent rattacher des enfants ou proches à la fiche d’un client adulte (parent ou tuteur). Ces informations se limitent strictement au prénom et au lien de parenté dans le but de cumuler des visites ou points fidélité sous la responsabilité du parent titulaire du compte.',
+    '9. Comptes famille et protection des mineurs',
+    [
+      'SalonFidèle permet à un salon de rattacher des enfants ou des proches à la fiche d’un client adulte (parent ou représentant légal) afin de regrouper les avantages fidélité au sein d’une même famille.',
+      'Les informations associées se limitent au strict nécessaire (prénom et lien familial) et sont gérées sous la responsabilité du parent titulaire de la carte.',
+    ],
   ),
   _LegalSection(
-    'Article 10 — Durée de conservation des données',
-    '• Données de compte salon actif : conservées pendant toute la durée de l’abonnement ou de la période d’essai.\n• Données après expiration ou résiliation : conservées pendant une période maximale de 12 mois afin de permettre une réactivation sans perte d’historique, puis supprimées ou anonymisées sur demande.\n• Données clients finaux : conservées tant que le gérant maintient sa fiche client ou jusqu’à demande de suppression.\n• Empreinte anti-abus d’essai gratuit (hash irréversible du numéro WhatsApp) : conservée afin d’empêcher l’ouverture répétée de mois gratuits.',
+    '10. Durée de conservation des données',
+    [
+      'Les informations liées à votre salon sont conservées tant que votre compte demeure actif. En cas de fin d’abonnement ou d’inactivité prolongée, elles peuvent être conservées temporairement afin de vous permettre de reprendre votre activité sans tout recommencer, puis supprimées ou anonymisées sur simple demande.',
+      'Les fiches clients que vous enregistrez restent présentes dans votre espace tant que vous choisissez de les conserver, ou jusqu’à la demande de suppression du client concerné.',
+      'Certaines traces minimales nécessaires au respect de nos obligations légales, à la prévention des abus ou à la résolution de litiges peuvent être conservées pour la durée strictement requise.',
+    ],
   ),
   _LegalSection(
-    'Article 11 — Vos droits (Accès, Rectification, Suppression, Export)',
-    'Conformément aux standards de protection des données, tout utilisateur dispose des droits suivants :\n• Droit d’accès : consulter l’ensemble de ses informations dans l’Application ;\n• Droit de rectification : modifier à tout moment le nom, logo, téléphone, tarifs, fiches clients et réglages ;\n• Droit à la portabilité : exporter les données de caisse et de stock au format CSV compatible Excel ;\n• Droit à l’effacement : demander la suppression définitive d’un salon ou d’une fiche client via le support WhatsApp officiel ;\n• Droit d’opposition et de limitation : désactiver les moyens de paiement ou notifications optionnelles.',
+    '11. Vos droits et comment les exercer',
+    [
+      'Vous gardez la maîtrise de vos informations personnelles. Conformément aux principes applicables en matière de protection des données (y compris la législation camerounaise en vigueur et les standards internationaux tels que le RGPD), vous disposez des droits d’accès, de rectification, de portabilité, d’opposition et d’effacement.',
+      'Depuis l’application, vous pouvez à tout moment consulter et modifier les informations de votre salon, vos tarifs, vos règles de fidélité et les fiches de vos clients. Vous pouvez également copier une sauvegarde de vos données ou exporter vos rapports de caisse.',
+      'Pour toute demande de suppression définitive de compte ou pour toute question relative à vos droits, il vous suffit de nous écrire via le support WhatsApp indiqué dans l’onglet « À propos ».',
+    ],
   ),
   _LegalSection(
-    'Article 12 — QR Code & Pass VIP Web',
-    'Le QR Code généré pour chaque salon encode uniquement des paramètres publics d’affichage (identifiant du salon, nom, secteur, ville, couleur, règles de fidélité et numéro WhatsApp professionnel de réservation). Il ne contient aucune donnée personnelle de client tiers, aucun mot de passe et aucune information financière de caisse.',
+    '12. Évolution de cette politique',
+    [
+      'Nous sommes amenés à faire évoluer cette Politique de confidentialité afin de refléter les améliorations apportées à SalonFidèle ou les évolutions réglementaires. En cas de changement significatif, la date de mise à jour affichée en haut du document sera modifiée et les utilisateurs en seront informés dans l’application.',
+    ],
   ),
   _LegalSection(
-    'Article 13 — Cookies, LocalStorage & Service Worker',
-    'La page Pass VIP Web n’utilise aucun cookie publicitaire ni traceur tiers. Elle emploie uniquement le stockage local du navigateur (localStorage) pour conserver la carte fidélité du visiteur sur son propre téléphone et un Service Worker technique pour afficher les alertes lorsque le client active volontairement les notifications.',
-  ),
-  _LegalSection(
-    'Article 14 — Modifications de la politique',
-    'La présente politique peut évoluer afin de refléter l’ajout de nouvelles fonctionnalités, des exigences légales ou des améliorations de sécurité. En cas de modification majeure, la date de mise à jour est actualisée et les gérants en sont informés via l’Application.',
-  ),
-  _LegalSection(
-    'Article 15 — Contact & Réclamations',
-    'Pour toute question relative à la confidentialité, à l’exercice de vos droits ou pour signaler un incident de sécurité, veuillez contacter directement le support SalonFidèle (Jordan Noussi) via le bouton WhatsApp disponible dans l’onglet « À propos » ou sur l’écran de connexion.',
+    '13. Nous contacter',
+    [
+      'Si vous avez des questions, des remarques ou des préoccupations concernant la gestion de vos données personnelles, vous pouvez contacter directement l’éditeur de SalonFidèle (Jordan Noussi) via le bouton Support WhatsApp disponible dans l’onglet « À propos » ou depuis l’écran de connexion.',
+    ],
   ),
 ];
 
 const List<_LegalSection> _termsSections = [
   _LegalSection(
-    'Article 1 — Acceptation des CGU',
-    'Les présentes Conditions Générales d’Utilisation régissent l’accès et l’utilisation de SalonFidèle. L’inscription d’un salon vaut acceptation pleine et entière des présentes CGU.',
+    '1. Objet et acceptation',
+    [
+      'Les présentes Conditions Générales d’Utilisation régissent l’accès à SalonFidèle et l’ensemble des services associés proposés aux gérants de salons, barbershops et instituts de beauté.',
+      'La création d’un compte professionnel implique l’acceptation pleine et entière des présentes CGU ainsi que de la Politique de confidentialité.',
+    ],
   ),
   _LegalSection(
-    'Article 2 — Essai gratuit & Abonnements',
-    'Tout nouveau salon bénéficie d’un essai gratuit de 30 jours (un seul essai par numéro WhatsApp). À l’issue de cette période, le maintien de l’accès aux fonctionnalités complètes nécessite la souscription à une formule Standard ou Pro aux tarifs affichés par l’administrateur.',
+    '2. Inscription, essai gratuit et abonnements',
+    [
+      'Chaque nouvel établissement peut bénéficier d’une période d’essai gratuite selon les conditions affichées lors de l’inscription. Cet essai est limité à un seul compte par établissement.',
+      'À la fin de la période d’essai, la poursuite de l’utilisation de l’application nécessite le renouvellement d’un abonnement actif aux tarifs communiqués par l’administration SalonFidèle.',
+    ],
   ),
   _LegalSection(
-    'Article 3 — Responsabilité du compte gérant',
-    'Le gérant est responsable de la confidentialité de ses identifiants et de l’usage effectué par ses employés. Toute tentative d’intrusion, de contournement de licence ou de modification non autorisée entraîne la suspension immédiate du compte.',
+    '3. Bonne utilisation et responsabilité du compte',
+    [
+      'Vous êtes responsable des informations que vous saisissez dans votre espace, de la confidentialité de vos identifiants et de l’usage qui est fait de votre compte par votre équipe.',
+      'Toute utilisation abusive, frauduleuse, contraire à la loi ou portant atteinte au bon fonctionnement du service peut entraîner la suspension ou la fermeture définitive du compte concerné.',
+    ],
   ),
   _LegalSection(
-    'Article 4 — Disponibilité & Mises à jour',
-    'SalonFidèle s’efforce d’assurer une disponibilité maximale du service cloud et des mises à jour régulières sans perte des données synchronisées. Les opérations courantes restent accessibles hors-ligne sur l’appareil.',
+    '4. Disponibilité, maintenance et mises à jour',
+    [
+      'Nous mettons tout en œuvre pour assurer un service fiable, accessible et régulièrement amélioré. Des interruptions temporaires peuvent toutefois survenir pour maintenance ou en cas de problème réseau indépendant de notre volonté.',
+      'Des mises à jour de l’application sont proposées régulièrement afin d’apporter de nouvelles fonctionnalités et de maintenir la qualité du service.',
+    ],
   ),
   _LegalSection(
-    'Article 5 — Propriété intellectuelle',
-    'L’architecture, le code source, le nom SalonFidèle, les interfaces et le design général sont la propriété exclusive de Jordan Noussi. Les logos, noms commerciaux et données clients saisis par chaque salon demeurent la propriété du salon concerné.',
+    '5. Propriété intellectuelle',
+    [
+      'Le nom SalonFidèle, son identité visuelle, ses contenus et l’ensemble de l’application demeurent la propriété exclusive de Jordan Noussi.',
+      'Le nom commercial de votre salon, votre logo et les données relatives à votre clientèle vous appartiennent entièrement.',
+    ],
   ),
   _LegalSection(
-    'Article 6 — Résiliation',
-    'Le gérant peut cesser d’utiliser l’Application à tout moment et exporter ses données CSV avant résiliation. L’administrateur se réserve le droit de suspendre tout compte en cas de non-paiement d’abonnement ou d’utilisation frauduleuse.',
+    '6. Résiliation et support',
+    [
+      'Vous pouvez cesser d’utiliser SalonFidèle à tout moment et sauvegarder vos données avant votre départ. Pour toute question, demande d’assistance ou de résiliation, notre support reste joignable via WhatsApp depuis l’application.',
+    ],
   ),
 ];
